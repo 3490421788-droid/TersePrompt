@@ -148,6 +148,68 @@ describe("two-stage refinement engine (analyzePrompt & refinePrompt)", () => {
     expect(result.questions).toEqual([]);
   });
 
+  it("forces needsClarification=false and clears questions when ambiguityScore < 0.55", async () => {
+    const provider = createMockProvider([
+      JSON.stringify({
+        needsClarification: true,
+        ambiguityScore: 0.42,
+        reasoning: "Minor fixture preference.",
+        detectedIntent: "为 login.ts 补充单元测试",
+        suggestedTargetFiles: ["tests/login.test.ts"],
+        questions: [
+          {
+            id: "q1",
+            dimension: "Tech-Choice",
+            question: "测试数据如何搭建？",
+            options: [
+              { id: "A", label: "tmpdir", recommended: true },
+              { id: "B", label: "fixtures", recommended: false },
+            ],
+            defaultOption: "A",
+          },
+        ],
+      }),
+    ]);
+
+    const result = await analyzePrompt(
+      "给 tests/login.test.ts 补一个密码错误测试并跑 pnpm test",
+      MOCK_CONTEXT,
+      provider,
+    );
+
+    expect(result.ambiguityScore).toBe(0.42);
+    expect(result.needsClarification).toBe(false);
+    expect(result.questions).toEqual([]);
+  });
+
+  it("normalizes formatted dimension strings into valid enum values", async () => {
+    const provider = createMockProvider([
+      JSON.stringify({
+        needsClarification: true,
+        ambiguityScore: 0.72,
+        reasoning: "Need failure strategy decision.",
+        detectedIntent: "限流失败处理",
+        suggestedTargetFiles: ["src/routes/login.ts"],
+        questions: [
+          {
+            id: "q1",
+            dimension: "Error-Handling",
+            question: "超限后返回什么状态码？",
+            options: [
+              { id: "A", label: "429", recommended: true },
+              { id: "B", label: "403", recommended: false },
+            ],
+            defaultOption: "A",
+          },
+        ],
+      }),
+    ]);
+
+    const result = await analyzePrompt("给登录加限流", MOCK_CONTEXT, provider);
+    expect(result.needsClarification).toBe(true);
+    expect(result.questions[0]?.dimension).toBe("error_handling");
+  });
+
   it("auto-retries once when Stage-2 output violates Anti-Fluff rules", async () => {
     const badDraft = `你是一位拥有20年经验的资深架构师。
 <task>为登录接口加限流，阈值 [请在此填写]</task>

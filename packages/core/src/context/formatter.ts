@@ -95,9 +95,19 @@ export function formatProjectContextForPrompt(ctx: ProjectContext): string {
   const ts = ctx.techStack;
   const stackLines: string[] = [];
   if (ts.languages.length > 0) stackLines.push(`languages: ${ts.languages.join(", ")}`);
+  if (ts.moduleType) {
+    stackLines.push(
+      `module_type: ${ts.moduleType === "module" ? 'ESM ("type": "module")' : 'CommonJS ("type": "commonjs")'}`,
+    );
+  }
   if (ts.frameworks.length > 0) stackLines.push(`frameworks: ${ts.frameworks.join(", ")}`);
   if (ts.packageManagers.length > 0) {
     stackLines.push(`package_managers: ${ts.packageManagers.join(", ")}`);
+  }
+  if (ts.workspacePackages && ts.workspacePackages.length > 0) {
+    stackLines.push(
+      `workspace_packages: ${ts.workspacePackages.map((pkg) => `${pkg.name} (${pkg.path})`).join(", ")}`,
+    );
   }
   if (ts.dependencies.length > 0) {
     stackLines.push(`dependencies: ${ts.dependencies.join(", ")}`);

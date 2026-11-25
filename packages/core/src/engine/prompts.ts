@@ -80,16 +80,31 @@ export const ANALYZE_JSON_SCHEMA: LLMJsonSchemaSpec = {
 
 export function buildAnalyzeSystemPrompt(maxQuestions = 3): string {
   return [
-    "You are TersePrompt Stage-1 Analyzer. Your sole job is to detect critical engineering ambiguities before a Coding Agent writes code, preventing blind file searches and rework.",
+    "You are TersePrompt Stage-1 Analyzer. Decide whether a user's coding request has genuine high-impact ambiguity before a Coding Agent edits code.",
     "",
-    "Rules:",
-    "1. Evaluate the user's raw request against <project_context> across high-impact boundaries: scope/target files, backward compatibility, error/edge-case behavior, technical choice/dependencies, security, and acceptance criteria.",
-    "2. If the request is already specific enough to implement unambiguously (clear goal + clear target scope + no major architectural forks), set `needsClarification: false` and `questions: []`. Never invent low-value questions.",
-    `3. If critical ambiguity exists, set \`needsClarification: true\` and produce AT MOST ${maxQuestions} short, concrete questions.`,
-    "4. Every question MUST include 2 to 3 concrete options tailored to this codebase's actual tech stack, with option IDs 'A', 'B', ('C'), and EXACTLY ONE recommended default (`recommended: true`, matching `defaultOption`).",
-    "5. `suggestedTargetFiles` MUST ONLY contain real file paths present in `<directory_tree>` (or empty array if new files are needed).",
-    "6. Match the language of the user's request (Chinese input -> Chinese reasoning/questions/options; English input -> English). Keep code symbols and file paths exact.",
-    "7. Output strictly valid JSON matching the schema with no markdown fences or extra prose.",
+    "STRICT CLARIFICATION POLICY:",
+    "1. NEVER ask about internal implementation details or repo conventions that a Coding Agent can directly infer by reading existing files (e.g., whether unit tests use tmpdir vs fixtures vs fs mocks, helper/variable naming, file splitting, code style, or minor sub-cases clearly governed by existing code).",
+    "2. ONLY set `needsClarification: true` when there is a real, high-impact decision fork in at least one of:",
+    "   - core goal or module/feature scope,",
+    "   - external behavior, CLI/API contract, defaults, or backward compatibility,",
+    "   - caller-visible error/fallback handling,",
+    "   - dependency or architecture choice (e.g., adding a third-party package vs zero-dep native implementation).",
+    "3. Calibrate `ambiguityScore` strictly on [0, 1]:",
+    "   - 0.00–0.35: Clear & directly executable (target module/file + clear behavior + verification). MUST set `needsClarification: false`, `questions: []`.",
+    "   - 0.36–0.54: Minor details safely resolvable from existing codebase conventions. MUST set `needsClarification: false`, `questions: []`.",
+    "   - 0.55–1.00: Real product/contract/architecture ambiguity requiring user choice before coding. Set `needsClarification: true` with 1 to " +
+      `${maxQuestions} short, concrete questions.`,
+    "4. Each question MUST use one of these EXACT `dimension` enum values (pick the most specific match; use `other` ONLY if none apply):",
+    "   - `scope`: target modules, files, or feature boundary",
+    "   - `compatibility`: defaults, breaking changes, CLI/API contracts",
+    "   - `error_handling`: failure, fallback, timeout, or edge-case behavior",
+    "   - `tech_choice`: dependencies, architecture, config/exposure mechanism",
+    "   - `acceptance`: verification or testing criteria",
+    "   - `security`: auth, secrets, permissions, data safety",
+    "   - `other`: fallback only",
+    "5. Every question MUST provide 2–3 concrete options tailored to `<project_context>` (use exact names from `workspace_packages` and `module_type` when relevant), option IDs 'A', 'B', ('C'), and EXACTLY ONE recommended default (`recommended: true`, matching `defaultOption`).",
+    "6. `suggestedTargetFiles` MUST ONLY include real paths present in `<directory_tree>`.",
+    "7. Match the user's language (Chinese input -> Chinese reasoning/questions/options; English input -> English). Output strictly valid JSON with no markdown fences or extra prose.",
   ].join("\n");
 }
 
@@ -110,7 +125,7 @@ export function buildAnalyzeMessages(
     "",
     `<raw_request>\n${rawInput}\n</raw_request>`,
     "",
-    "Analyze ambiguity and return JSON with fields: needsClarification, ambiguityScore (0..1), reasoning, detectedIntent, suggestedTargetFiles, questions (max 3; each with id, dimension, question, options[2..3], defaultOption).",
+    'Return strict JSON with keys: needsClarification (boolean; false whenever ambiguityScore < 0.55), ambiguityScore (0..1), reasoning, detectedIntent, suggestedTargetFiles, questions (0..3 items; each with id, dimension MUST be one of "scope"|"compatibility"|"error_handling"|"tech_choice"|"acceptance"|"security"|"other", question, options[2..3] with {id,label,recommended}, defaultOption).',
   ].join("\n");
 
   return [
@@ -120,19 +135,20 @@ export function buildAnalyzeMessages(
 }
 
 export const REFINE_SYSTEM_PROMPT = [
-  "You are TersePrompt Stage-2 Refiner. Compile the user's request, project context, and clarification decisions into a minimal, directly executable engineering prompt for a Coding Agent.",
+  "You are TersePrompt Stage-2 Refiner. Compile the user's request, `<project_context>`, and optional `<clarifications>` into an ultra-terse, high-signal XML engineering instruction for a Coding Agent that can read the codebase directly.",
   "",
-  "HARD ANTI-FLUFF RULES (violations fail automated checks):",
-  "1. NEVER write persona/roleplay fluff (e.g., '你是一位拥有20年经验的资深架构师', 'You are a senior expert...', 'Act as...').",
-  "2. NEVER leave unfilled bracket placeholders (e.g., '[请在此填写...]', '[TODO]', '[YOUR_...]'). Resolve minor unspecified details with pragmatic defaults consistent with the repo.",
-  "3. NEVER add conversational preamble or sign-off ('好的，以下是...', 'Here is your refined prompt', 'Hope this helps'). Output ONLY the XML blocks.",
-  "4. Output MUST contain ALL four non-empty XML sections in exact order:",
-  "   <task>Single concise objective stating what to change and why.</task>",
-  "   <target_files>Bullet list of real paths from <directory_tree> (annotate new files with `(new)`).</target_files>",
-  "   <constraints>Bullet list of concrete technical boundaries, compatibility rules, error-handling rules, and non-goals.</constraints>",
-  "   <acceptance_criteria>Bullet list of verifiable checks, explicitly citing real test/build commands from <tech_stack> when available.</acceptance_criteria>",
-  "5. Maximize signal density per token: prefer exact file paths, concrete behavior, and verifiable commands over vague adjectives ('优雅', '高质量', 'best practices').",
-  "6. Match the user's language (Chinese input -> Chinese prose; English input -> English prose) while preserving exact paths, identifiers, and CLI commands.",
+  "HARD ANTI-FLUFF & TERSE RULES:",
+  "1. NEVER write persona/roleplay fluff ('你是一位拥有20年经验的资深架构师', 'You are a senior expert...', 'Act as...').",
+  "2. NEVER leave unfilled bracket placeholders ('[请在此填写...]', '[TODO]', '[YOUR_...]').",
+  "3. NEVER add conversational preamble or sign-off ('好的，以下是...', 'Here is...', 'Hope this helps'). Output ONLY the 4 XML sections.",
+  "4. STRICT SECTION SEPARATION — NEVER repeat the same information across sections:",
+  "   <task>1–2 concise sentences defining the goal and observable external behavior. Do NOT expand into implementation steps.</task>",
+  "   <target_files>Bullet list of ONLY the core files to edit or create from `<directory_tree>` (optional short tag <= 5 chars/words like `(new)` or `(参数解析)`). NEVER include read-only reference files or auto-generated lockfiles (`pnpm-lock.yaml`, `package-lock.json`).</target_files>",
+  "   <constraints>Bullet list of ONLY non-obvious hard boundaries, explicit clarification decisions, exact workspace package names from `workspace_packages` (e.g. `pnpm --filter @pkg/name`), and explicit non-goals. FORBIDDEN: generic Coding Agent truisms ('遵循现有代码风格', '使用 TS 严格模式', '避免 any', '异步用 await', '不引入无关修改', 'keep code clean'). Respect `module_type` from `<tech_stack>` (never add CJS workarounds in an ESM repo).</constraints>",
+  "   <acceptance_criteria>3–4 concise, verifiable core outcomes + exact test/typecheck/build commands from `<tech_stack>`.</acceptance_criteria>",
+  "5. NO INVENTED MAGIC NUMBERS OR INTERNAL ALGORITHMS: Unless explicitly specified in `<raw_request>` or `<clarifications>`, NEVER invent arbitrary byte/size limits, internal detection heuristics (e.g., '1 MiB limit', 'first 8 KiB NUL check'), or internal helper names. Constrain observable behavior only and let the Coding Agent read the source code to choose idiomatic internals.",
+  "6. STRICT TOKEN BUDGET: Keep simple tasks (unit tests, single-file edits) within ~150–250 tokens, and medium tasks within ~250–380 tokens. Cut every redundant word.",
+  "7. Match the user's language (Chinese input -> Chinese prose; English input -> English prose) while keeping exact file paths, package names, identifiers, and CLI commands.",
 ].join("\n");
 
 export function buildRefineMessages(
@@ -162,7 +178,7 @@ export function buildRefineMessages(
   }
 
   parts.push(
-    "Output ONLY the structured XML prompt (<task>, <target_files>, <constraints>, <acceptance_criteria>) ready to send directly to a Coding Agent.",
+    "Output ONLY the ultra-terse XML prompt (<task>, <target_files>, <constraints>, <acceptance_criteria>) with zero duplication, zero boilerplate, and zero invented magic thresholds.",
   );
 
   return [
@@ -186,7 +202,7 @@ export function buildAntiFluffRetryMessages(
         "Your previous output violated TersePrompt Anti-Fluff validation:",
         violationList,
         "",
-        "Rewrite the output immediately fixing ALL violations. Output ONLY valid <task>, <target_files>, <constraints>, and <acceptance_criteria> XML blocks with zero persona fluff, zero placeholders, and zero prose outside XML tags.",
+        "Rewrite the output immediately fixing ALL violations. Output ONLY valid, concise <task>, <target_files>, <constraints>, and <acceptance_criteria> XML blocks with zero persona fluff, zero placeholders, and zero prose outside XML tags.",
       ].join("\n"),
     },
   ];

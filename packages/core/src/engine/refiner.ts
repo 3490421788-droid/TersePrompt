@@ -35,6 +35,7 @@ const VALID_DIMENSIONS = new Set<ClarificationDimension>([
 ]);
 
 const OPTION_IDS = ["A", "B", "C"] as const;
+export const DEFAULT_CLARIFICATION_THRESHOLD = 0.55;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -110,7 +111,9 @@ function normalizeQuestion(
   }
 
   const rawDim =
-    typeof raw.dimension === "string" ? (raw.dimension.trim() as ClarificationDimension) : "other";
+    typeof raw.dimension === "string"
+      ? (raw.dimension.trim().toLowerCase().replace(/[\s-]+/g, "_") as ClarificationDimension)
+      : "other";
   const dimension: ClarificationDimension = VALID_DIMENSIONS.has(rawDim) ? rawDim : "other";
 
   const id =
@@ -129,6 +132,7 @@ function validateAndNormalizeAnalyzeResult(
   data: unknown,
   projectContext: ProjectContext,
   maxQuestions: number,
+  clarificationThreshold: number,
 ): AnalyzeResult {
   if (!isRecord(data)) {
     throw new Error("Analyze response must be a JSON object.");
@@ -159,9 +163,17 @@ function validateAndNormalizeAnalyzeResult(
     }
   }
 
-  const needsClarification = data.needsClarification && questions.length > 0;
-  const rawScore = typeof data.ambiguityScore === "number" ? data.ambiguityScore : needsClarification ? 0.6 : 0.15;
+  const rawScore =
+    typeof data.ambiguityScore === "number"
+      ? data.ambiguityScore
+      : data.needsClarification && questions.length > 0
+        ? 0.7
+        : 0.15;
   const ambiguityScore = Math.min(1, Math.max(0, Number.isFinite(rawScore) ? rawScore : 0.5));
+  const needsClarification =
+    data.needsClarification &&
+    ambiguityScore >= clarificationThreshold &&
+    questions.length > 0;
 
   return {
     needsClarification,
@@ -203,6 +215,7 @@ export class TersePromptEngine {
   private readonly temperature: number;
   private readonly autoRetryOnFluff: boolean;
   private readonly maxClarificationQuestions: number;
+  private readonly clarificationThreshold: number;
 
   constructor(options: EngineOptions = {}) {
     this.provider = options.provider ?? createProviderFromEnv();
@@ -211,6 +224,10 @@ export class TersePromptEngine {
     this.maxClarificationQuestions = Math.min(
       3,
       Math.max(1, options.maxClarificationQuestions ?? 3),
+    );
+    this.clarificationThreshold = Math.min(
+      1,
+      Math.max(0, options.clarificationThreshold ?? DEFAULT_CLARIFICATION_THRESHOLD),
     );
   }
 
@@ -238,6 +255,7 @@ export class TersePromptEngine {
           data,
           projectContext,
           this.maxClarificationQuestions,
+          this.clarificationThreshold,
         ),
     });
   }

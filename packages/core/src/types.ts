@@ -1,7 +1,15 @@
+export interface WorkspacePackageInfo {
+  name: string;
+  path: string;
+  moduleType?: "module" | "commonjs";
+}
+
 export interface TechStackInfo {
   languages: string[];
   frameworks: string[];
   packageManagers: string[];
+  moduleType?: "module" | "commonjs";
+  workspacePackages?: WorkspacePackageInfo[];
   dependencies: string[];
   devDependencies: string[];
   scripts: Record<string, string>;
@@ -165,4 +173,5 @@ export interface EngineOptions {
   temperature?: number;
   autoRetryOnFluff?: boolean;
   maxClarificationQuestions?: number;
+  clarificationThreshold?: number;
 }

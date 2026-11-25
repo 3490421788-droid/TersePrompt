@@ -1,4 +1,4 @@
-import type { TechStackInfo } from "../types.js";
+import type { TechStackInfo, WorkspacePackageInfo } from "../types.js";
 
 export type ManifestKind = "package.json" | "pyproject.toml" | "Cargo.toml" | "go.mod";
 
@@ -85,6 +85,8 @@ interface ParsedManifestPartial {
   languages: string[];
   frameworks: string[];
   packageManagers: string[];
+  moduleType?: "module" | "commonjs";
+  workspacePackage?: WorkspacePackageInfo;
   dependencies: string[];
   devDependencies: string[];
   scripts: Record<string, string>;
@@ -113,9 +115,15 @@ function inferJsPackageManager(pkg: Record<string, unknown>, hasPnpmWorkspace?: 
   return "npm";
 }
 
+function getManifestDirPosix(manifestPath: string): string {
+  const normalized = manifestPath.replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/");
+  return idx === -1 ? "." : normalized.slice(0, idx);
+}
+
 export function parsePackageJson(
   content: string,
-  options?: { isRoot?: boolean; hasPnpmWorkspace?: boolean },
+  options?: { isRoot?: boolean; hasPnpmWorkspace?: boolean; manifestPath?: string },
 ): ParsedManifestPartial {
   const result = emptyPartial();
   let parsed: Record<string, unknown>;
@@ -127,6 +135,20 @@ export function parsePackageJson(
     parsed = raw as Record<string, unknown>;
   } catch {
     return result;
+  }
+
+  const rawModuleType =
+    parsed.type === "module" || parsed.type === "commonjs" ? parsed.type : undefined;
+  if (rawModuleType) {
+    result.moduleType = rawModuleType;
+  }
+
+  if (options?.isRoot === false && typeof parsed.name === "string" && parsed.name.trim()) {
+    result.workspacePackage = {
+      name: parsed.name.trim(),
+      path: options.manifestPath ? getManifestDirPosix(options.manifestPath) : ".",
+      ...(rawModuleType ? { moduleType: rawModuleType } : {}),
+    };
   }
 
   const depsObj =
@@ -144,8 +166,12 @@ export function parsePackageJson(
       ? (parsed.scripts as Record<string, unknown>)
       : {};
 
-  const deps = Object.keys(depsObj).filter((k) => !k.startsWith("@types/"));
-  const devDeps = Object.keys(devDepsObj);
+  const deps = Object.entries(depsObj)
+    .filter(([k, v]) => !k.startsWith("@types/") && !(typeof v === "string" && v.startsWith("workspace:")))
+    .map(([k]) => k);
+  const devDeps = Object.entries(devDepsObj)
+    .filter(([, v]) => !(typeof v === "string" && v.startsWith("workspace:")))
+    .map(([k]) => k);
 
   result.dependencies.push(...deps);
   result.devDependencies.push(...devDeps);
@@ -448,6 +474,8 @@ export function detectTechStackFromManifests(
   const devDependencies: string[] = [];
   const scripts: Record<string, string> = {};
   const manifestsFound: string[] = [];
+  const workspacePackages: WorkspacePackageInfo[] = [];
+  let moduleType: "module" | "commonjs" | undefined;
   let testCommand: string | undefined;
   let buildCommand: string | undefined;
 
@@ -459,6 +487,7 @@ export function detectTechStackFromManifests(
         parsed = parsePackageJson(manifest.content, {
           isRoot: manifest.isRoot,
           hasPnpmWorkspace: options?.hasPnpmWorkspace,
+          manifestPath: manifest.path,
         });
         break;
       case "pyproject.toml":
@@ -477,6 +506,12 @@ export function detectTechStackFromManifests(
     packageManagers.push(...parsed.packageManagers);
     dependencies.push(...parsed.dependencies);
     devDependencies.push(...parsed.devDependencies);
+    if (!moduleType && parsed.moduleType) {
+      moduleType = parsed.moduleType;
+    }
+    if (parsed.workspacePackage) {
+      workspacePackages.push(parsed.workspacePackage);
+    }
 
     for (const [k, v] of Object.entries(parsed.scripts)) {
       if (!(k in scripts)) {
@@ -501,6 +536,8 @@ export function detectTechStackFromManifests(
     languages: dedupedLangs,
     frameworks: dedupe(frameworks),
     packageManagers: dedupe(packageManagers),
+    ...(moduleType ? { moduleType } : {}),
+    ...(workspacePackages.length > 0 ? { workspacePackages } : {}),
     dependencies: dedupe(dependencies, maxDependencies),
     devDependencies: dedupe(devDependencies, maxDependencies),
     scripts,

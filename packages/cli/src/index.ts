@@ -1,6 +1,8 @@
 #!/usr/bin/env node
+import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout, stderr } from "node:process";
+import { fileURLToPath } from "node:url";
 import {
   analyzePrompt,
   buildAnalyzeMessages,
@@ -16,8 +18,11 @@ import {
   type ScanOptions,
 } from "@terseprompt/core";
 import { CLI_HELP_TEXT, parseCliArgs, type CliOptions } from "./args.js";
+import { loadEnvFiles } from "./env.js";
 
 const CLI_VERSION = "0.1.0";
+const CLI_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT_GUESS = path.resolve(CLI_DIR, "..", "..", "..");
 
 function buildDryRunPayload(rawPrompt: string, ctx: ProjectContext) {
   const contextSnapshot = formatProjectContextForPrompt(ctx);
@@ -230,6 +235,7 @@ async function run(options: CliOptions): Promise<void> {
 async function main(): Promise<void> {
   try {
     const options = parseCliArgs(process.argv.slice(2));
+    loadEnvFiles([process.cwd(), options.cwd, REPO_ROOT_GUESS]);
     await run(options);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
