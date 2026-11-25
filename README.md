@@ -1,0 +1,159 @@
+# TersePrompt
+
+**Context-aware prompt refinement engine for Coding Agents.**
+
+TersePrompt 将开发者模糊的口语需求与本地代码库的轻量结构上下文结合，通过「先反问澄清关键工程边界 → 再输出极简 XML 工程指令」的两段式流程，减少 Coding Agent 盲目全仓搜索和多轮返工，实质性降低 Token 消耗。
+
+---
+
+## Architecture (Phase 1)
+
+采用“一核多壳”的 `pnpm` + TypeScript (ESM, strict) Monorepo 结构：
+
+| Package | Name | 职责 |
+| :--- | :--- | :--- |
+| `packages/core` | `@terseprompt/core` | 轻量本地上下文扫描器（独立隔离在 `context/scanner.ts`）、两段式精炼引擎、Anti-Fluff 校验与原生 `fetch` OpenAI-Compatible 适配器；同时导出零 Node 依赖的 `@terseprompt/core/browser` 供后续 Web / Tauri 端复用 |
+| `packages/mcp` | `@terseprompt/mcp` | 基于 `@modelcontextprotocol/sdk` 的 STDIO MCP Server，暴露 `analyze_intent` 与 `refine_prompt` 两个工具（带短 TTL 上下文缓存） |
+| `packages/cli` | `@terseprompt/cli` (`tprompt`) | 本地终端调试工具，支持完整交互式澄清链路与 `--dry-run` 上下文快照/Token 估算模式 |
+
+---
+
+## Quick Start
+
+### 1. 安装与构建
+
+```bash
+pnpm install
+pnpm -r build
+```
+
+### 2. 运行测试与 MCP 冒烟验证
+
+```bash
+pnpm test
+pnpm run test:mcp-smoke
+```
+
+### 3. 配置模型环境变量
+
+复制 `.env.example` 中的变量到你的 Shell 或 MCP 配置中（兼容 OpenAI、Gemini OpenAI 接口、DeepSeek、OpenRouter 及本地 Ollama）：
+
+```bash
+# OpenAI / OpenRouter / DeepSeek / Gemini OpenAI-compatible
+export TERSEPROMPT_API_KEY="sk-..."
+export TERSEPROMPT_BASE_URL="https://api.openai.com/v1"
+export TERSEPROMPT_MODEL="gpt-4o-mini"
+
+# 本地 Ollama（localhost 无需 API Key）
+# export TERSEPROMPT_BASE_URL="http://localhost:11434/v1"
+# export TERSEPROMPT_MODEL="qwen2.5-coder:7b"
+```
+
+### 4. 使用 CLI 本地调试
+
+```bash
+# Dry-run：不调用 LLM，仅输出精简上下文快照与 Token 估算
+pnpm cli "给登录加个限流" --cwd ./ --dry-run
+
+# 交互式两段精炼（扫描上下文 -> 回答最多 3 个澄清问题 -> 输出极简 XML 指令）
+pnpm cli "给登录加个限流" --cwd ./
+
+# 自动采纳推荐默认值（适合脚本调用）
+pnpm cli "给登录加个限流" --cwd ./ --yes
+```
+
+> 注：如果全局链接了 `packages/cli`，也可以直接运行 `tprompt "给登录加个限流" --cwd ./ --dry-run`。
+
+---
+
+## MCP Server 接入配置
+
+先执行 `pnpm -r build` 生成 `packages/mcp/dist/index.js`，然后按客户端配置以下 JSON（将 `/ABSOLUTE/PATH/TO/TersePrompt` 替换为你的本地绝对路径）。
+
+### Antigravity (`mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "terseprompt": {
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/TO/TersePrompt/packages/mcp/dist/index.js"],
+      "env": {
+        "TERSEPROMPT_API_KEY": "sk-your-api-key",
+        "TERSEPROMPT_BASE_URL": "https://api.openai.com/v1",
+        "TERSEPROMPT_MODEL": "gpt-4o-mini"
+      }
+    }
+  }
+}
+```
+
+### Claude Desktop (`claude_desktop_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "terseprompt": {
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/TO/TersePrompt/packages/mcp/dist/index.js"],
+      "env": {
+        "TERSEPROMPT_API_KEY": "sk-your-api-key",
+        "TERSEPROMPT_BASE_URL": "https://api.openai.com/v1",
+        "TERSEPROMPT_MODEL": "gpt-4o-mini"
+      }
+    }
+  }
+}
+```
+
+### Codex (`~/.codex/config.toml` 或 MCP JSON 导入)
+
+若通过支持 JSON 的 MCP 配置导入（如 Codex IDE 扩展）：
+
+```json
+{
+  "mcpServers": {
+    "terseprompt": {
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/TO/TersePrompt/packages/mcp/dist/index.js"],
+      "env": {
+        "TERSEPROMPT_API_KEY": "sk-your-api-key",
+        "TERSEPROMPT_BASE_URL": "https://api.openai.com/v1",
+        "TERSEPROMPT_MODEL": "gpt-4o-mini"
+      }
+    }
+  }
+}
+```
+
+或写入 Codex CLI `~/.codex/config.toml`：
+
+```toml
+[mcp_servers.terseprompt]
+command = "node"
+args = ["/ABSOLUTE/PATH/TO/TersePrompt/packages/mcp/dist/index.js"]
+
+[mcp_servers.terseprompt.env]
+TERSEPROMPT_API_KEY = "sk-your-api-key"
+TERSEPROMPT_BASE_URL = "https://api.openai.com/v1"
+TERSEPROMPT_MODEL = "gpt-4o-mini"
+```
+
+---
+
+## MCP Tools 说明
+
+1. **`analyze_intent`**
+   - 输入：`rawPrompt`（必填）、`workspacePath`（可选）、`maxDepth`（可选）、`maxFiles`（可选）
+   - 输出：模糊度评估、真实候选文件路径与最多 3 个带选项和推荐默认值的澄清问题（信息已充分时直接返回 `needsClarification: false`）。
+2. **`refine_prompt`**
+   - 输入：`rawPrompt`（必填）、`workspacePath`（可选）、`clarifications`（可选键值问答映射）、`maxDepth`（可选）、`maxFiles`（可选）
+   - 输出：无角色扮演废话、无方括号占位符的结构化 XML 工程指令（`<task>`、`<target_files>`、`<constraints>`、`<acceptance_criteria>`）以及上下文与 Token 摘要。
+
+---
+
+## Security & Context Boundaries
+
+- 严格遵守根目录与子目录 `.gitignore` 规则。
+- 默认排除 `node_modules`、`.git`、`dist`、锁文件与二进制资源。
+- 内置敏感文件强拦截（优先级高于 `.gitignore`）：`.env*`、`*.pem`、`*.key`、`*.p12`、`id_rsa`、服务账号凭证等永不进入目录树，且会自动从 `git status` / `git diff --stat` 输出中剔除。

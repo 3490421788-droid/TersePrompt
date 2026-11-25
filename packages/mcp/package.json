@@ -1,0 +1,23 @@
+{
+  "name": "@terseprompt/mcp",
+  "version": "0.1.0",
+  "description": "STDIO MCP Server exposing analyze_intent and refine_prompt tools for Coding Agents.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "terseprompt-mcp": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@terseprompt/core": "workspace:*",
+    "zod": "^3.25.76"
+  }
+}

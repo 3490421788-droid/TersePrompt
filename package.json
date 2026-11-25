@@ -1,0 +1,24 @@
+{
+  "name": "terseprompt",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Context-aware prompt refinement engine for Coding Agents.",
+  "type": "module",
+  "packageManager": "pnpm@11.20.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:mcp-smoke": "node scripts/mcp-smoke-test.mjs",
+    "cli": "node packages/cli/dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.0"
+  }
+}

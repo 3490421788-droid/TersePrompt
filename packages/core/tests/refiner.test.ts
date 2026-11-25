@@ -1,0 +1,209 @@
+import { describe, expect, it } from "vitest";
+import { analyzePrompt, refinePrompt } from "../src/engine/refiner.js";
+import type {
+  LLMCompletionRequest,
+  LLMCompletionResponse,
+  LLMJsonRequest,
+  LLMProvider,
+  ProjectContext,
+} from "../src/types.js";
+import { parseJsonResponse } from "../src/llm/provider.js";
+
+const MOCK_CONTEXT: ProjectContext = {
+  rootName: "demo-api",
+  rootPath: "/repo/demo-api",
+  files: ["package.json", "src/routes/login.ts", "src/server.ts", "tests/login.test.ts"],
+  directoryTree: [
+    "src/",
+    "  routes/",
+    "    login.ts",
+    "  server.ts",
+    "tests/",
+    "  login.test.ts",
+    "package.json",
+  ].join("\n"),
+  truncated: false,
+  totalFilesScanned: 4,
+  excludedSummary: {
+    ignoredByGitignore: 0,
+    excludedByDefault: 2,
+    excludedSensitive: 1,
+  },
+  techStack: {
+    languages: ["TypeScript"],
+    frameworks: ["Express", "Vitest"],
+    packageManagers: ["pnpm"],
+    dependencies: ["express"],
+    devDependencies: ["typescript", "vitest"],
+    scripts: { build: "tsc", test: "vitest run" },
+    testCommand: "pnpm test",
+    buildCommand: "pnpm build",
+    manifestsFound: ["package.json"],
+  },
+  scannedAt: "2026-11-25T00:00:00.000Z",
+  estimatedTokens: 120,
+};
+
+function createMockProvider(responses: string[]): LLMProvider {
+  let cursor = 0;
+  return {
+    async complete(_request: LLMCompletionRequest): Promise<LLMCompletionResponse> {
+      const content = responses[cursor] ?? responses[responses.length - 1] ?? "";
+      cursor += 1;
+      return { content, model: "mock" };
+    },
+    async completeJson<T>(request: LLMJsonRequest<T>): Promise<T> {
+      const res = await this.complete(request);
+      return parseJsonResponse<T>(res.content, request.validate);
+    },
+  };
+}
+
+describe("two-stage refinement engine (analyzePrompt & refinePrompt)", () => {
+  it("clamps questions to at most 3, guarantees valid defaultOption, and drops hallucinated files", async () => {
+    const provider = createMockProvider([
+      JSON.stringify({
+        needsClarification: true,
+        ambiguityScore: 0.82,
+        reasoning: "未指定限流存储介质、维度及超限响应策略。",
+        detectedIntent: "为登录接口添加限流",
+        suggestedTargetFiles: ["src/routes/login.ts", "src/does/not/exist.ts"],
+        questions: [
+          {
+            id: "q1",
+            dimension: "tech_choice",
+            question: "限流计数存储方式？",
+            options: [
+              { id: "A", label: "进程内内存（零依赖）", recommended: true },
+              { id: "B", label: "Redis 分布式存储", recommended: false },
+            ],
+            defaultOption: "A",
+          },
+          {
+            id: "q2",
+            dimension: "scope",
+            question: "限流维度？",
+            options: [
+              { id: "A", label: "按 IP + 用户名组合" },
+              { id: "B", label: "仅按 IP" },
+              { id: "C", label: "仅按用户名" },
+              { id: "D", label: "多余第四选项应被截断" },
+            ],
+            defaultOption: "A",
+          },
+          {
+            id: "q3",
+            dimension: "error_handling",
+            question: "触发限流后的响应？",
+            options: [
+              { id: "A", label: "返回 429 + Retry-After", recommended: true },
+              { id: "B", label: "返回 403 通用拒绝" },
+            ],
+            defaultOption: "A",
+          },
+          {
+            id: "q4",
+            dimension: "other",
+            question: "第 4 个问题应被截断",
+            options: [
+              { id: "A", label: "是" },
+              { id: "B", label: "否" },
+            ],
+            defaultOption: "A",
+          },
+        ],
+      }),
+    ]);
+
+    const result = await analyzePrompt("给登录加个限流", MOCK_CONTEXT, provider);
+
+    expect(result.needsClarification).toBe(true);
+    expect(result.questions).toHaveLength(3);
+    expect(result.questions[1]?.options).toHaveLength(3);
+    expect(result.suggestedTargetFiles).toEqual(["src/routes/login.ts"]);
+    for (const q of result.questions) {
+      expect(q.options.some((o) => o.id === q.defaultOption && o.recommended)).toBe(true);
+    }
+  });
+
+  it("marks needsClarification=false and returns empty questions when prompt is clear", async () => {
+    const provider = createMockProvider([
+      JSON.stringify({
+        needsClarification: false,
+        ambiguityScore: 0.1,
+        reasoning: "目标文件、行为和验证命令均已明确。",
+        detectedIntent: "修正 login.ts 的密码长度校验",
+        suggestedTargetFiles: ["src/routes/login.ts"],
+        questions: [],
+      }),
+    ]);
+
+    const result = await analyzePrompt(
+      "把 src/routes/login.ts 里密码最小长度从 6 改成 8 并补单测",
+      MOCK_CONTEXT,
+      provider,
+    );
+
+    expect(result.needsClarification).toBe(false);
+    expect(result.questions).toEqual([]);
+  });
+
+  it("auto-retries once when Stage-2 output violates Anti-Fluff rules", async () => {
+    const badDraft = `你是一位拥有20年经验的资深架构师。
+<task>为登录接口加限流，阈值 [请在此填写]</task>
+<target_files>- src/routes/login.ts</target_files>
+<constraints>- 不破坏现有接口</constraints>
+<acceptance_criteria>- pnpm test 通过</acceptance_criteria>`;
+
+    const cleanDraft = `<task>
+在 src/routes/login.ts 中为 POST /login 添加进程内滑动窗口限流，防止暴力破解。
+</task>
+
+<target_files>
+- src/routes/login.ts
+- src/middleware/rateLimit.ts (new)
+- tests/login.test.ts
+</target_files>
+
+<constraints>
+- 采用内存存储（不引入 Redis），按 IP + 用户名限流，每分钟最多 5 次失败请求。
+- 超限时返回 HTTP 429 与 Retry-After 响应头，不改变正常登录返回结构。
+</constraints>
+
+<acceptance_criteria>
+- 新增单元测试覆盖正常放行、超限 429 及窗口恢复。
+- 执行 \`pnpm test\` 与 \`pnpm build\` 全部通过。
+</acceptance_criteria>`;
+
+    let callCount = 0;
+    const provider: LLMProvider = {
+      async complete(req: LLMCompletionRequest): Promise<LLMCompletionResponse> {
+        callCount += 1;
+        if (callCount === 1) {
+          return { content: badDraft };
+        }
+        // Retry prompt should contain the detected violations
+        const lastMsg = req.messages[req.messages.length - 1]?.content ?? "";
+        expect(lastMsg).toContain("PERSONA_FLUFF");
+        expect(lastMsg).toContain("BRACKET_PLACEHOLDER");
+        return { content: cleanDraft };
+      },
+      async completeJson<T>(req: LLMJsonRequest<T>): Promise<T> {
+        const res = await this.complete(req);
+        return parseJsonResponse<T>(res.content, req.validate);
+      },
+    };
+
+    const refined = await refinePrompt(
+      "给登录加个限流",
+      MOCK_CONTEXT,
+      { "限流存储方式？": "A: 进程内内存" },
+      provider,
+    );
+
+    expect(callCount).toBe(2);
+    expect(refined.validation.valid).toBe(true);
+    expect(refined.sections.targetFiles).toContain("src/routes/login.ts");
+    expect(refined.estimatedTokens.refinedPrompt).toBeGreaterThan(0);
+  });
+});
