@@ -4,6 +4,8 @@ node_modules/
 # Build outputs
 dist/
 *.tsbuildinfo
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/schemas/
 
 # Test & coverage
 coverage/

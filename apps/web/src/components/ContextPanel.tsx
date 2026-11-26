@@ -4,6 +4,7 @@ import {
   ChevronRight,
   FileCode2,
   FolderOpen,
+  RefreshCw,
   X,
 } from "lucide-react";
 import {
@@ -15,16 +16,20 @@ import {
   buildContextFromManualText,
 } from "../context/browser-context";
 import type { AttachedContextState } from "../context/context-state";
-import type { PlatformAdapter } from "../platform/adapter";
+import type { PlatformAdapter, RecentWorkspace } from "../platform/adapter";
 
 interface ContextPanelProps {
   platform: PlatformAdapter;
   contextState: AttachedContextState;
+  boundWorkspacePath?: string | null;
+  recentWorkspaces?: RecentWorkspace[];
   onAttachContext: (
     ctx: ProjectContext,
     source: "folder" | "manual",
     label?: string,
+    nativePath?: string | null,
   ) => void;
+  onRemoveRecentWorkspace?: (path: string) => void;
   onToggleEnabled: () => void;
   onClearContext: () => void;
 }
@@ -34,7 +39,10 @@ type InputTab = "folder" | "manual";
 export function ContextPanel({
   platform,
   contextState,
+  boundWorkspacePath = null,
+  recentWorkspaces = [],
   onAttachContext,
+  onRemoveRecentWorkspace,
   onToggleEnabled,
   onClearContext,
 }: ContextPanelProps) {
@@ -48,6 +56,41 @@ export function ContextPanel({
 
   const { context: projectContext, source, label, enabled } = contextState;
   const isDisabledState = Boolean(projectContext && !enabled);
+  const canNativeScan = Boolean(
+    platform.isDesktop && platform.pickWorkspaceDirectory && platform.scanWorkspacePath,
+  );
+
+  async function scanNativeDirectory(dirPath: string) {
+    if (!platform.scanWorkspacePath) return;
+    setScanning(true);
+    setScanError(null);
+    try {
+      const ctx = await platform.scanWorkspacePath(dirPath);
+      onAttachContext(ctx, "folder", ctx.rootName, ctx.rootPath || dirPath);
+      setShowPreview(false);
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function handlePickFolderClick() {
+    if (canNativeScan && platform.pickWorkspaceDirectory) {
+      setScanError(null);
+      try {
+        const selected = await platform.pickWorkspaceDirectory();
+        if (selected) {
+          await scanNativeDirectory(selected);
+        }
+      } catch (err) {
+        setScanError(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+
+    fileInputRef.current?.click();
+  }
 
   async function handleFolderSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const fileList = e.target.files;
@@ -58,7 +101,7 @@ export function ContextPanel({
     try {
       const entries = platform.fromFileList(fileList);
       const ctx = await buildContextFromDirectoryEntries(entries);
-      onAttachContext(ctx, "folder", ctx.rootName);
+      onAttachContext(ctx, "folder", ctx.rootName, null);
       setShowPreview(false);
     } catch (err) {
       setScanError(err instanceof Error ? err.message : String(err));
@@ -77,7 +120,7 @@ export function ContextPanel({
       return;
     }
     const ctx = buildContextFromManualText(nextText);
-    onAttachContext(ctx, "manual", ctx.rootName);
+    onAttachContext(ctx, "manual", ctx.rootName, null);
   }
 
   function handleClearClick(e: React.MouseEvent) {
@@ -91,6 +134,13 @@ export function ContextPanel({
   function handleToggleClick(e: React.MouseEvent) {
     e.stopPropagation();
     onToggleEnabled();
+  }
+
+  function handleRefreshClick(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (boundWorkspacePath && !scanning) {
+      void scanNativeDirectory(boundWorkspacePath);
+    }
   }
 
   const compactSummary = projectContext
@@ -166,7 +216,7 @@ export function ContextPanel({
         </button>
 
         {projectContext && (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {expanded && (
               <button
                 type="button"
@@ -174,6 +224,21 @@ export function ContextPanel({
                 className="tp-btn-subtle rounded px-1.5 py-0.5 text-[11px] cursor-pointer"
               >
                 {showPreview ? "收起" : "快照"}
+              </button>
+            )}
+
+            {canNativeScan && boundWorkspacePath && source === "folder" && (
+              <button
+                type="button"
+                disabled={scanning}
+                onClick={handleRefreshClick}
+                className="tp-btn-subtle inline-flex h-6 w-6 items-center justify-center rounded cursor-pointer disabled:opacity-50"
+                title="一键重新扫描当前工作区（同步最新文件与 Git 状态）"
+                aria-label="刷新工作区快照"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${scanning ? "animate-spin" : ""}`}
+                />
               </button>
             )}
 
@@ -218,7 +283,7 @@ export function ContextPanel({
 
       {expanded && (
         <div
-          className="tp-scroll max-h-[240px] space-y-2.5 overflow-y-auto border-t px-3.5 py-3 min-[1100px]:px-5"
+          className="tp-scroll max-h-[260px] space-y-2.5 overflow-y-auto border-t px-3.5 py-3 min-[1100px]:px-5"
           style={{
             background: "var(--bg-subtle)",
             borderColor: "var(--border)",
@@ -240,7 +305,7 @@ export function ContextPanel({
               }}
             >
               <FolderOpen className="h-3 w-3" />
-              选择本地文件夹
+              {canNativeScan ? "本地工作区（原生扫描）" : "选择本地文件夹"}
             </button>
             <button
               type="button"
@@ -262,33 +327,93 @@ export function ContextPanel({
           </div>
 
           {activeTab === "folder" ? (
-            <div className="flex items-center justify-between gap-3">
-              <input
-                ref={fileInputRef}
-                type="file"
-                webkitdirectory=""
-                multiple
-                onChange={handleFolderSelected}
-                className="hidden"
-              />
-              <span
-                className="text-xs leading-relaxed"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                自动过滤 <code className="font-mono text-[11px]">node_modules</code>、
-                <code className="font-mono text-[11px]">.git</code>、
-                <code className="font-mono text-[11px]">dist</code> 与{" "}
-                <code className="font-mono text-[11px]">.env*</code>，提取目录树与清单。
-              </span>
-              <button
-                type="button"
-                disabled={scanning}
-                onClick={() => fileInputRef.current?.click()}
-                className="tp-btn-ghost inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-                {scanning ? "解析中..." : "选择目录"}
-              </button>
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                {!canNativeScan && (
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    webkitdirectory=""
+                    multiple
+                    onChange={handleFolderSelected}
+                    className="hidden"
+                  />
+                )}
+                <span
+                  className="text-xs leading-relaxed"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  自动过滤 <code className="font-mono text-[11px]">node_modules</code>、
+                  <code className="font-mono text-[11px]">.git</code>、
+                  <code className="font-mono text-[11px]">dist</code> 与{" "}
+                  <code className="font-mono text-[11px]">.env*</code>
+                  {canNativeScan ? "，并提取技术栈与 Git 摘要。" : "，提取目录树与清单。"}
+                </span>
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => void handlePickFolderClick()}
+                  className="tp-btn-ghost inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  {scanning ? "扫描中..." : "选择目录"}
+                </button>
+              </div>
+
+              {canNativeScan && recentWorkspaces.length > 0 && (
+                <div className="space-y-1.5">
+                  <div
+                    className="text-[10.5px] font-medium"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    最近绑定工作区
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {recentWorkspaces.map((item) => {
+                      const isBound =
+                        boundWorkspacePath?.toLowerCase() === item.path.toLowerCase();
+                      return (
+                        <div
+                          key={item.path}
+                          className="inline-flex max-w-full items-center rounded border text-[11px]"
+                          style={{
+                            background: isBound ? "var(--bg-active)" : "var(--bg-canvas)",
+                            borderColor: isBound
+                              ? "var(--border-strong)"
+                              : "var(--border)",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            disabled={scanning}
+                            onClick={() => void scanNativeDirectory(item.path)}
+                            className="truncate px-2 py-0.5 font-mono text-[11px] cursor-pointer disabled:opacity-50"
+                            style={{
+                              color: isBound
+                                ? "var(--text-primary)"
+                                : "var(--text-secondary)",
+                            }}
+                            title={item.path}
+                          >
+                            {item.name}
+                          </button>
+                          {onRemoveRecentWorkspace && (
+                            <button
+                              type="button"
+                              onClick={() => onRemoveRecentWorkspace(item.path)}
+                              className="px-1 py-0.5 cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                              aria-label={`移除最近工作区 ${item.name}`}
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <textarea
@@ -329,7 +454,7 @@ export function ContextPanel({
             className="m-0 text-[11px] tabular-nums"
             style={{ color: "var(--text-muted)" }}
           >
-            仅在浏览器本地解析，不上传源码
+            {canNativeScan ? "本地 Rust 原生扫描，绝不上传源码" : "仅在浏览器本地解析，不上传源码"}
             {projectContext && projectContext.excludedSummary.excludedSensitive > 0
               ? ` · 已拦截 ${projectContext.excludedSummary.excludedSensitive} 个敏感文件`
               : ""}

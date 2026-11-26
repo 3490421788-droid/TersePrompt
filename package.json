@@ -12,6 +12,8 @@
     "build": "pnpm -r build",
     "build:web": "pnpm --filter @terseprompt/web build",
     "dev:web": "pnpm --filter @terseprompt/web dev",
+    "desktop:dev": "pnpm --filter @terseprompt/desktop dev",
+    "desktop:build": "pnpm --filter @terseprompt/desktop tauri:build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:watch": "vitest",

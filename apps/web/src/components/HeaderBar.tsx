@@ -1,9 +1,12 @@
-import { Moon, Settings2, Sun, Terminal } from "lucide-react";
+import { Moon, Pin, PinOff, Settings2, Sun, Terminal } from "lucide-react";
 import { isProviderReady, type ProviderSettings, type ThemeMode } from "../platform/adapter";
 
 interface HeaderBarProps {
   settings: ProviderSettings;
   theme: ThemeMode;
+  isDesktop?: boolean;
+  alwaysOnTop?: boolean;
+  onToggleAlwaysOnTop?: () => void;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
 }
@@ -11,6 +14,9 @@ interface HeaderBarProps {
 export function HeaderBar({
   settings,
   theme,
+  isDesktop = false,
+  alwaysOnTop = true,
+  onToggleAlwaysOnTop,
   onToggleTheme,
   onOpenSettings,
 }: HeaderBarProps) {
@@ -53,6 +59,27 @@ export function HeaderBar({
             {liveReady ? settings.model : "Demo 模式"}
           </span>
         </button>
+
+        {isDesktop && onToggleAlwaysOnTop && (
+          <button
+            type="button"
+            onClick={onToggleAlwaysOnTop}
+            className="tp-btn-subtle inline-flex h-7 w-7 items-center justify-center rounded-md cursor-pointer"
+            style={{
+              background: alwaysOnTop ? "var(--bg-active)" : undefined,
+              color: alwaysOnTop ? "var(--text-primary)" : "var(--text-muted)",
+            }}
+            aria-pressed={alwaysOnTop}
+            aria-label={alwaysOnTop ? "取消窗口置顶" : "钉住窗口置顶"}
+            title={alwaysOnTop ? "已置顶（点击取消置顶）" : "未置顶（点击钉住浮窗）"}
+          >
+            {alwaysOnTop ? (
+              <Pin className="h-3.5 w-3.5" strokeWidth={1.75} />
+            ) : (
+              <PinOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+            )}
+          </button>
+        )}
 
         <button
           type="button"

@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Check,
   Copy,
+  CornerUpLeft,
   RotateCcw,
   SlidersHorizontal,
 } from "lucide-react";
@@ -46,8 +47,10 @@ import {
   createDefaultSettings,
   defaultPlatformAdapter,
   isProviderReady,
+  type DesktopPreferences,
   type PlatformAdapter,
   type ProviderSettings,
+  type RecentWorkspace,
   type ThemeMode,
 } from "./platform/adapter";
 
@@ -130,6 +133,14 @@ function buildClarificationsMap(
 
 export function App({ platform = defaultPlatformAdapter }: AppProps) {
   const [settings, setSettings] = useState<ProviderSettings>(() => platform.loadSettings());
+  const [desktopPrefs, setDesktopPrefs] = useState<DesktopPreferences>(() =>
+    platform.loadDesktopPrefs(),
+  );
+  const [recentWorkspaces, setRecentWorkspaces] = useState<RecentWorkspace[]>(() =>
+    platform.loadRecentWorkspaces(),
+  );
+  const [boundWorkspacePath, setBoundWorkspacePath] = useState<string | null>(null);
+  const [alwaysOnTop, setAlwaysOnTop] = useState<boolean>(true);
   const [theme, setTheme] = useState<ThemeMode>(() => platform.loadTheme());
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -145,22 +156,148 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
   const [outputView, setOutputView] = useState<OutputViewMode>("structured");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [writeBackFeedback, setWriteBackFeedback] = useState<string | null>(null);
   const [splitRatio, setSplitRatio] = useState<number>(() => loadSavedSplitRatio());
   const [isResizing, setIsResizing] = useState(false);
 
   const mainRef = useRef<HTMLElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const splitRatioRef = useRef(splitRatio);
   splitRatioRef.current = splitRatio;
 
   const copyTimerRef = useRef<number | null>(null);
+  const writeBackTimerRef = useRef<number | null>(null);
+  const activeDemoRef = useRef(activeDemo);
+  activeDemoRef.current = activeDemo;
+  const refineResultRef = useRef(refineResult);
+  refineResultRef.current = refineResult;
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const desktopPrefsRef = useRef(desktopPrefs);
+  desktopPrefsRef.current = desktopPrefs;
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      if (writeBackTimerRef.current !== null) {
+        window.clearTimeout(writeBackTimerRef.current);
+      }
     };
   }, []);
+
+  // Desktop-only lifecycle: sync alwaysOnTop, subscribe to Tauri hotkey/grab events, and handle Esc / Ctrl+Shift+Enter
+  useEffect(() => {
+    if (!platform.isDesktop) return;
+    let disposed = false;
+    let unsubEvents: (() => void) | undefined;
+
+    void platform.getAlwaysOnTop?.().then((pinned) => {
+      if (!disposed) setAlwaysOnTop(pinned);
+    });
+
+    // Auto-hydrate provider config from local .env on first desktop launch (if user hasn't saved settings yet)
+    if (!platform.hasSavedSettings() && platform.loadEnvProviderDefaults) {
+      void platform
+        .loadEnvProviderDefaults()
+        .then((envDefaults) => {
+          if (disposed || !envDefaults || !isProviderReady(envDefaults)) return;
+          setSettings(envDefaults);
+          platform.saveSettings(envDefaults);
+        })
+        .catch(() => {
+          // Ignore missing .env cleanly and remain in Demo mode.
+        });
+    }
+
+    void platform
+      .subscribeDesktopEvents?.({
+        onGrabbedText: (grabbedText) => {
+          setRawPrompt(grabbedText);
+          setContextState((prev) =>
+            reconcileContextOnPromptEdit(
+              prev,
+              grabbedText,
+              activeDemoRef.current?.rawPrompt ?? null,
+            ),
+          );
+          if (
+            activeDemoRef.current &&
+            grabbedText.trim() !== activeDemoRef.current.rawPrompt
+          ) {
+            setActiveDemo(null);
+          }
+          setErrorMessage(null);
+          window.requestAnimationFrame(() => {
+            textareaRef.current?.focus();
+            textareaRef.current?.setSelectionRange(
+              grabbedText.length,
+              grabbedText.length,
+            );
+          });
+        },
+        onAlwaysOnTopChanged: (pinned) => {
+          setAlwaysOnTop(pinned);
+        },
+        onWindowShown: () => {
+          window.requestAnimationFrame(() => {
+            textareaRef.current?.focus();
+          });
+        },
+      })
+      .then((unsub) => {
+        if (disposed) {
+          unsub();
+        } else {
+          unsubEvents = unsub;
+        }
+      });
+
+    return () => {
+      disposed = true;
+      unsubEvents?.();
+    };
+  }, [platform]);
+
+  useEffect(() => {
+    if (!platform.isDesktop) return;
+
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !settingsOpen) {
+        e.preventDefault();
+        void platform.hideWindow?.();
+        return;
+      }
+
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.key === "Enter" &&
+        phaseRef.current === "done" &&
+        refineResultRef.current &&
+        platform.writeBackToPreviousWindow
+      ) {
+        e.preventDefault();
+        const promptText = refineResultRef.current.refinedPrompt;
+        const autoPaste = desktopPrefsRef.current.autoPasteOnWriteBack;
+        void platform.writeBackToPreviousWindow(promptText, autoPaste).then((res) => {
+          const msg = res.pasted ? "已贴回原窗口" : "已复制至剪贴板";
+          setWriteBackFeedback(msg);
+          if (writeBackTimerRef.current !== null) {
+            window.clearTimeout(writeBackTimerRef.current);
+          }
+          writeBackTimerRef.current = window.setTimeout(
+            () => setWriteBackFeedback(null),
+            2000,
+          );
+        });
+      }
+    };
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, [platform, settingsOpen]);
 
   function updateSplitRatio(next: number, persist = false) {
     const clamped = clampSplitRatio(next);
@@ -239,6 +376,42 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
     setSettings(next);
     platform.saveSettings(next);
     setErrorMessage(null);
+  }
+
+  function handleSaveDesktopPrefs(next: DesktopPreferences) {
+    setDesktopPrefs(next);
+    platform.saveDesktopPrefs(next);
+  }
+
+  async function handleToggleAlwaysOnTop() {
+    if (!platform.setAlwaysOnTop) return;
+    try {
+      const next = await platform.setAlwaysOnTop(!alwaysOnTop);
+      setAlwaysOnTop(next);
+    } catch {
+      // Keep UI resilient if window call fails.
+    }
+  }
+
+  async function handleWriteBack() {
+    if (!refineResult || !platform.writeBackToPreviousWindow) return;
+    try {
+      const res = await platform.writeBackToPreviousWindow(
+        refineResult.refinedPrompt,
+        desktopPrefs.autoPasteOnWriteBack,
+      );
+      setWriteBackFeedback(res.pasted ? "已贴回原窗口" : "已复制（请手动粘贴）");
+      if (writeBackTimerRef.current !== null) {
+        window.clearTimeout(writeBackTimerRef.current);
+      }
+      writeBackTimerRef.current = window.setTimeout(
+        () => setWriteBackFeedback(null),
+        2200,
+      );
+    } catch {
+      // Safe fallback: ensure clipboard still gets the prompt
+      await handleCopyPrompt();
+    }
   }
 
   function handleClearSettings() {
@@ -435,6 +608,9 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
       <HeaderBar
         settings={settings}
         theme={theme}
+        isDesktop={platform.isDesktop}
+        alwaysOnTop={alwaysOnTop}
+        onToggleAlwaysOnTop={() => void handleToggleAlwaysOnTop()}
         onToggleTheme={handleToggleTheme}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -496,6 +672,7 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
           {/* Main spacious borderless textarea */}
           <div className="flex min-h-[190px] flex-1 flex-col min-[840px]:min-h-0">
             <textarea
+              ref={textareaRef}
               value={rawPrompt}
               onChange={(e) => handleRawPromptChange(e.target.value)}
               onKeyDown={(e) => {
@@ -514,11 +691,31 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
           <ContextPanel
             platform={platform}
             contextState={contextState}
-            onAttachContext={(ctx, src, label) =>
-              setContextState(attachUserContext(ctx, src, label))
-            }
+            boundWorkspacePath={boundWorkspacePath}
+            recentWorkspaces={recentWorkspaces}
+            onAttachContext={(ctx, src, label, nativePath) => {
+              setContextState(attachUserContext(ctx, src, label));
+              setBoundWorkspacePath(nativePath ?? null);
+              if (nativePath) {
+                setRecentWorkspaces(
+                  platform.rememberWorkspace(nativePath, label ?? ctx.rootName),
+                );
+              }
+            }}
+            onRemoveRecentWorkspace={(pathToRemove) => {
+              setRecentWorkspaces(platform.removeRecentWorkspace(pathToRemove));
+              if (
+                boundWorkspacePath &&
+                boundWorkspacePath.toLowerCase() === pathToRemove.toLowerCase()
+              ) {
+                setBoundWorkspacePath(null);
+              }
+            }}
             onToggleEnabled={() => setContextState((prev) => toggleContextEnabled(prev))}
-            onClearContext={() => setContextState(EMPTY_CONTEXT_STATE)}
+            onClearContext={() => {
+              setContextState(EMPTY_CONTEXT_STATE);
+              setBoundWorkspacePath(null);
+            }}
           />
 
           {/* Pinned bottom action bar */}
@@ -954,23 +1151,37 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => void handleCopyPrompt()}
-                className="tp-btn-primary inline-flex h-8 items-center gap-1.5 rounded-md px-3.5 text-xs font-medium cursor-pointer min-[1100px]:px-4"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5" />
-                    <span>已复制</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    <span>Copy Prompt</span>
-                  </>
+              <div className="flex items-center gap-2">
+                {platform.isDesktop && platform.writeBackToPreviousWindow && (
+                  <button
+                    type="button"
+                    onClick={() => void handleWriteBack()}
+                    className="tp-btn-ghost inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium cursor-pointer"
+                    title="写入剪贴板、隐藏浮窗并贴回上一个活动窗口 (Ctrl+Shift+Enter)"
+                  >
+                    <CornerUpLeft className="h-3.5 w-3.5" />
+                    <span>{writeBackFeedback ?? "贴回原窗口"}</span>
+                  </button>
                 )}
-              </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPrompt()}
+                  className="tp-btn-primary inline-flex h-8 items-center gap-1.5 rounded-md px-3.5 text-xs font-medium cursor-pointer min-[1100px]:px-4"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" />
+                      <span>已复制</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copy Prompt</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           )}
         </section>
@@ -979,6 +1190,9 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
       <SettingsDrawer
         open={settingsOpen}
         settings={settings}
+        isDesktop={platform.isDesktop}
+        desktopPrefs={desktopPrefs}
+        onSaveDesktopPrefs={handleSaveDesktopPrefs}
         onClose={() => setSettingsOpen(false)}
         onSave={handleSaveSettings}
         onClear={handleClearSettings}

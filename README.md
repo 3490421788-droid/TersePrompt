@@ -6,16 +6,17 @@ TersePrompt 将开发者模糊的口语需求与本地代码库的轻量结构�
 
 ---
 
-## Architecture (Phase 1 & Phase 2)
+## Architecture (Phase 1 – Phase 3)
 
-采用“一核多壳”的 `pnpm` + TypeScript (ESM, strict) Monorepo 结构：
+采用“一核多壳”的 `pnpm` + TypeScript (ESM, strict) + Rust (Tauri v2) Monorepo 结构：
 
 | Package / App | Name | 职责 |
 | :--- | :--- | :--- |
 | `packages/core` | `@terseprompt/core` | 轻量本地上下文扫描器（独立隔离在 `context/scanner.ts`）、两段式精炼引擎、Anti-Fluff 校验与原生 `fetch` OpenAI-Compatible 适配器；同时导出零 Node 依赖的 `@terseprompt/core/browser` 供 Web / Tauri 端直接复用 |
 | `packages/mcp` | `@terseprompt/mcp` | 基于 `@modelcontextprotocol/sdk` 的 STDIO MCP Server，暴露 `analyze_intent` 与 `refine_prompt` 两个工具（带短 TTL 上下文缓存） |
 | `packages/cli` | `@terseprompt/cli` (`tprompt`) | 本地终端调试工具，支持完整交互式澄清链路与 `--dry-run` 上下文快照/Token 估算模式 |
-| `apps/web` | `@terseprompt/web` | 基于 React + Vite + Tailwind CSS 的纯静态 Web 工作台（默认深色、支持浅色切换、免 Key 交互式 Demo、BYOK 本地配置、浏览器本地文件夹内存扫描），平台能力收敛在 `src/platform/adapter.ts` 以便 Phase 3 复用至 Tauri 桌面端 |
+| `apps/web` | `@terseprompt/web` | 基于 React + Vite + Tailwind CSS 的纯静态 Web 工作台（默认黑曜石深色、支持浅色切换、50/50 可拖拽双栏、免 Key 交互式 Demo、BYOK 本地配置、浏览器本地文件夹内存扫描），平台能力收敛在 `src/platform/adapter.ts` |
+| `apps/desktop` | `@terseprompt/desktop` | 基于 **Tauri v2** 的轻量桌面悬浮插件壳，零重复直接复用 `apps/web`，提供系统托盘常驻、全局热键（`Alt+Shift+P` / `Alt+Shift+O`）、剪贴板无痕抓词与一键贴回原窗口、以及 Rust 原生高速 `.gitignore` 本地工作区扫描 |
 
 ---
 
@@ -76,6 +77,23 @@ pnpm build:web
 - **免 Key 体验**：打开即工作台，点击内置的 3 个样例即可体验完整“反问澄清 → 精炼 XML → 一键复制”流程。
 - **BYOK 直连**：点击右上角“模型设置”选择预设（DeepSeek / Gemini / OpenAI / OpenRouter / 本地 Ollama）并填入 API Key（仅存当前浏览器 `localStorage`，直连模型接口）。
 - **本地上下文**：支持直接粘贴 `tprompt --dry-run` 摘要，或在浏览器选择本地项目目录（纯内存提取目录树与依赖清单，自动过滤 `node_modules`/`.git`/`dist`/`.env*`，绝不上传文件）。
+
+### 6. 启动桌面悬浮插件 (`apps/desktop`, Tauri v2)
+
+```bash
+# 开发模式拉起置顶悬浮窗与系统托盘（自动复用 apps/web）
+pnpm desktop:dev
+
+# 打包发布版桌面安装包（产出至 apps/desktop/src-tauri/target/release/bundle）
+pnpm desktop:build
+```
+
+- **全局快捷键**：
+  - `Alt + Shift + P`：全局唤起 / 隐藏浮窗（若已聚焦则隐藏）
+  - `Alt + Shift + O`：无痕抓取当前活动窗口选中的文本并唤起浮窗（自动备份并还原原剪贴板文本）
+  - `Ctrl + Shift + Enter`：一键将精炼 XML 贴回上一个活动窗口（失败时安全保留在剪贴板）
+  - `Esc` / 关闭按钮：隐藏至系统托盘（托盘左键切换显示/隐藏，右键支持置顶切换与退出）
+- **原生工作区扫描**：在桌面端点击「选择目录」调用系统原生选择器，通过 Rust `ignore` crate 毫秒级提取 `.gitignore` 过滤后的项目树、技术栈与 Git 摘要，并缓存最近 5 个工作区支持一键切换与刷新。
 
 ---
 

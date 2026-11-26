@@ -15,7 +15,9 @@ import {
   isLocalBaseUrl,
 } from "@terseprompt/core/browser";
 import {
+  createDefaultDesktopPrefs,
   createDefaultSettings,
+  type DesktopPreferences,
   type ProviderSettings,
 } from "../platform/adapter";
 import {
@@ -27,6 +29,9 @@ import {
 interface SettingsDrawerProps {
   open: boolean;
   settings: ProviderSettings;
+  isDesktop?: boolean;
+  desktopPrefs?: DesktopPreferences;
+  onSaveDesktopPrefs?: (next: DesktopPreferences) => void;
   onClose: () => void;
   onSave: (next: ProviderSettings) => void;
   onClear: () => void;
@@ -41,6 +46,9 @@ type TestState =
 export function SettingsDrawer({
   open,
   settings,
+  isDesktop = false,
+  desktopPrefs,
+  onSaveDesktopPrefs,
   onClose,
   onSave,
   onClear,
@@ -49,16 +57,20 @@ export function SettingsDrawer({
   const sheetRef = useRef<HTMLDivElement>(null);
 
   const [draft, setDraft] = useState<ProviderSettings>(settings);
+  const [prefsDraft, setPrefsDraft] = useState<DesktopPreferences>(
+    desktopPrefs ?? createDefaultDesktopPrefs(),
+  );
   const [showKey, setShowKey] = useState(false);
   const [testState, setTestState] = useState<TestState>({ status: "idle" });
 
   useEffect(() => {
     if (open) {
       setDraft(settings);
+      setPrefsDraft(desktopPrefs ?? createDefaultDesktopPrefs());
       setShowKey(false);
       setTestState({ status: "idle" });
     }
-  }, [open, settings]);
+  }, [open, settings, desktopPrefs]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -126,6 +138,9 @@ export function SettingsDrawer({
       model: draft.model.trim(),
       apiKey: draft.apiKey.trim(),
     });
+    if (isDesktop && onSaveDesktopPrefs) {
+      onSaveDesktopPrefs(prefsDraft);
+    }
     onClose();
   }
 
@@ -385,6 +400,91 @@ export function SettingsDrawer({
                 </div>
               )}
             </div>
+
+            {isDesktop && (
+              <div
+                className="space-y-3 border-t pt-4"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <div
+                  className="text-xs font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  桌面快捷键与贴回
+                </div>
+
+                <div
+                  className="space-y-1.5 rounded-md border px-3 py-2.5 text-[11.5px]"
+                  style={{
+                    background: "var(--bg-subtle)",
+                    borderColor: "var(--border)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {[
+                    ["Alt + Shift + P", "全局唤起 / 隐藏浮窗"],
+                    ["Alt + Shift + O", "无痕抓取当前选中文本"],
+                    ["Ctrl + Shift + Enter", "一键贴回上一个窗口"],
+                    ["Esc", "隐藏至系统托盘"],
+                  ].map(([keys, desc]) => (
+                    <div
+                      key={keys}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <span>{desc}</span>
+                      <code
+                        className="rounded border px-1.5 py-0.5 font-mono text-[10.5px]"
+                        style={{
+                          background: "var(--bg-canvas)",
+                          borderColor: "var(--border)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        {keys}
+                      </code>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between gap-3 text-xs">
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    贴回原窗口时自动模拟粘贴（Ctrl+V）
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={prefsDraft.autoPasteOnWriteBack}
+                    onClick={() =>
+                      setPrefsDraft((prev) => ({
+                        ...prev,
+                        autoPasteOnWriteBack: !prev.autoPasteOnWriteBack,
+                      }))
+                    }
+                    className="relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors cursor-pointer"
+                    style={{
+                      background: prefsDraft.autoPasteOnWriteBack
+                        ? "var(--cta-bg)"
+                        : "var(--bg-subtle)",
+                      borderColor: prefsDraft.autoPasteOnWriteBack
+                        ? "var(--cta-bg)"
+                        : "var(--border-hover)",
+                    }}
+                  >
+                    <span
+                      className="inline-block h-2.5 w-2.5 rounded-full transition-transform"
+                      style={{
+                        background: prefsDraft.autoPasteOnWriteBack
+                          ? "var(--cta-fg)"
+                          : "var(--text-muted)",
+                        transform: prefsDraft.autoPasteOnWriteBack
+                          ? "translateX(13px)"
+                          : "translateX(2px)",
+                      }}
+                    />
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div
               className="mt-auto flex items-center justify-between gap-2 border-t pt-4"
