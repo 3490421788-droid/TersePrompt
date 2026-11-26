@@ -14,16 +14,40 @@ export interface OpenAICompatibleConfig {
   fetchImpl?: typeof fetch;
 }
 
+export type LLMErrorCode =
+  | "CONFIG"
+  | "HTTP"
+  | "TIMEOUT"
+  | "CORS_OR_NETWORK"
+  | "INVALID_RESPONSE";
+
 export class LLMError extends Error {
+  readonly code: LLMErrorCode;
   readonly status?: number;
   readonly responseBody?: string;
 
-  constructor(message: string, options?: { status?: number; responseBody?: string; cause?: unknown }) {
+  constructor(
+    message: string,
+    options?: {
+      code?: LLMErrorCode;
+      status?: number;
+      responseBody?: string;
+      cause?: unknown;
+    },
+  ) {
     super(message, { cause: options?.cause });
     this.name = "LLMError";
+    this.code = options?.code ?? (options?.status !== undefined ? "HTTP" : "CONFIG");
     this.status = options?.status;
     this.responseBody = options?.responseBody;
   }
+}
+
+export interface ConnectionTestResult {
+  ok: true;
+  latencyMs: number;
+  model: string;
+  checkedVia: "models" | "completion";
 }
 
 export class LLMParseError extends Error {
@@ -56,6 +80,45 @@ export function normalizeCompletionsUrl(baseUrl: string): string {
     return trimmed;
   }
   return `${trimmed}/chat/completions`;
+}
+
+export function normalizeModelsUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, "");
+  if (trimmed.endsWith("/chat/completions")) {
+    return `${trimmed.slice(0, -"/chat/completions".length)}/models`;
+  }
+  if (trimmed.endsWith("/models")) {
+    return trimmed;
+  }
+  return `${trimmed}/models`;
+}
+
+function isBrowserRuntime(): boolean {
+  return (
+    typeof globalThis !== "undefined" &&
+    typeof (globalThis as { window?: unknown }).window !== "undefined" &&
+    typeof (globalThis as { document?: unknown }).document !== "undefined"
+  );
+}
+
+function formatNetworkOrCorsMessage(url: string, baseUrl: string, rawMessage: string): string {
+  const looksLikeCorsOrFetchFailure =
+    /failed to fetch|networkerror|load failed|cors|fetch failed|econnrefused/i.test(rawMessage);
+
+  if (looksLikeCorsOrFetchFailure) {
+    if (isLocalBaseUrl(baseUrl)) {
+      return (
+        `无法连接到本地模型接口 "${url}"（网络拒绝或浏览器 CORS 拦截）。` +
+        `请确认本地服务已启动，且允许浏览器跨域访问（例如 Ollama 需设置 OLLAMA_ORIGINS=*）。`
+      );
+    }
+    return (
+      `请求 "${url}" 失败，可能由网络连接异常或浏览器 CORS 策略拦截导致（${rawMessage}）。` +
+      `请检查 Base URL 是否正确、网络是否通畅，或确认该服务商支持浏览器直接调用（如 DeepSeek / OpenRouter / Gemini OpenAI 兼容接口）。`
+    );
+  }
+
+  return `LLM API network error (${url}): ${rawMessage}`;
 }
 
 function getRuntimeEnv(): Record<string, string | undefined> {
@@ -283,22 +346,35 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
   constructor(config: OpenAICompatibleConfig = {}) {
     const envDefaults = resolveProviderConfigFromEnv();
-    this.apiKey = config.apiKey ?? envDefaults.apiKey;
-    this.baseUrl = config.baseUrl ?? envDefaults.baseUrl ?? DEFAULT_BASE_URL;
-    this.model = config.model ?? envDefaults.model ?? DEFAULT_MODEL;
+    this.apiKey = config.apiKey !== undefined ? config.apiKey.trim() || undefined : envDefaults.apiKey;
+    this.baseUrl =
+      (config.baseUrl !== undefined ? config.baseUrl.trim() : undefined) ||
+      envDefaults.baseUrl ||
+      DEFAULT_BASE_URL;
+    this.model =
+      (config.model !== undefined ? config.model.trim() : undefined) ||
+      envDefaults.model ||
+      DEFAULT_MODEL;
     this.timeoutMs = config.timeoutMs ?? envDefaults.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.defaultHeaders = config.defaultHeaders ?? {};
-    this.fetchImpl = config.fetchImpl ?? globalThis.fetch;
+    this.fetchImpl =
+      config.fetchImpl ??
+      (typeof globalThis.fetch === "function"
+        ? globalThis.fetch.bind(globalThis)
+        : globalThis.fetch);
   }
 
   private assertConfigured(): void {
     if (!this.fetchImpl) {
-      throw new LLMError("Global fetch is unavailable in this runtime.");
+      throw new LLMError("Global fetch is unavailable in this runtime.", { code: "CONFIG" });
     }
     if (!this.apiKey && !isLocalBaseUrl(this.baseUrl)) {
+      const guidance = isBrowserRuntime()
+        ? `请在右上角“设置”中填写 API Key（或将 Base URL 指向本地 Ollama，如 http://localhost:11434/v1）。`
+        : `Set TERSEPROMPT_API_KEY (or point TERSEPROMPT_BASE_URL to a local Ollama endpoint like http://localhost:11434/v1).`;
       throw new LLMError(
-        `Missing TERSEPROMPT_API_KEY for remote endpoint "${this.baseUrl}". ` +
-          `Set TERSEPROMPT_API_KEY (or point TERSEPROMPT_BASE_URL to a local Ollama endpoint like http://localhost:11434/v1).`,
+        `Missing TERSEPROMPT_API_KEY for remote endpoint "${this.baseUrl}". ${guidance}`,
+        { code: "CONFIG" },
       );
     }
   }
@@ -346,7 +422,8 @@ export class OpenAICompatibleProvider implements LLMProvider {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
     try {
-      const response = await this.fetchImpl(url, {
+      const fetchFn = this.fetchImpl;
+      const response = await fetchFn(url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
@@ -357,7 +434,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
       if (!response.ok) {
         throw new LLMError(
           `LLM API request failed (${response.status} ${response.statusText}): ${responseText.slice(0, 300)}`,
-          { status: response.status, responseBody: responseText },
+          { code: "HTTP", status: response.status, responseBody: responseText },
         );
       }
 
@@ -367,13 +444,19 @@ export class OpenAICompatibleProvider implements LLMProvider {
       } catch (err) {
         throw new LLMError(
           `LLM API returned non-JSON HTTP body: ${responseText.slice(0, 200)}`,
-          { status: response.status, responseBody: responseText, cause: err },
+          {
+            code: "INVALID_RESPONSE",
+            status: response.status,
+            responseBody: responseText,
+            cause: err,
+          },
         );
       }
 
       const content = extractMessageText(parsed);
       if (!content) {
         throw new LLMError("LLM API returned an empty completion content.", {
+          code: "INVALID_RESPONSE",
           status: response.status,
           responseBody: responseText,
         });
@@ -395,15 +478,97 @@ export class OpenAICompatibleProvider implements LLMProvider {
         throw err;
       }
       const isAbort = err instanceof Error && err.name === "AbortError";
-      throw new LLMError(
-        isAbort
-          ? `LLM API request timed out after ${this.timeoutMs}ms`
-          : `LLM API network error: ${err instanceof Error ? err.message : String(err)}`,
-        { cause: err },
-      );
+      if (isAbort) {
+        throw new LLMError(`LLM API request timed out after ${this.timeoutMs}ms`, {
+          code: "TIMEOUT",
+          cause: err,
+        });
+      }
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      throw new LLMError(formatNetworkOrCorsMessage(url, this.baseUrl, rawMessage), {
+        code: "CORS_OR_NETWORK",
+        cause: err,
+      });
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * Verifies endpoint connectivity and credentials using a lightweight `/models`
+   * probe first, falling back to a minimal 4-token chat completion when `/models`
+   * is unsupported by a proxy.
+   */
+  async testConnection(): Promise<ConnectionTestResult> {
+    this.assertConfigured();
+    const startedAt = Date.now();
+    const modelsUrl = normalizeModelsUrl(this.baseUrl);
+    const headers: Record<string, string> = { ...this.defaultHeaders };
+    if (this.apiKey) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+
+    const controller = new AbortController();
+    const probeTimeout = Math.min(this.timeoutMs, 15_000);
+    const timer = setTimeout(() => controller.abort(), probeTimeout);
+
+    try {
+      const fetchFn = this.fetchImpl;
+      const res = await fetchFn(modelsUrl, {
+        method: "GET",
+        headers,
+        signal: controller.signal,
+      });
+
+      if (res.ok) {
+        return {
+          ok: true,
+          latencyMs: Date.now() - startedAt,
+          model: this.model,
+          checkedVia: "models",
+        };
+      }
+
+      // Some custom OpenAI-compatible gateways only expose /chat/completions
+      if (res.status !== 404 && res.status !== 405) {
+        const body = await res.text();
+        throw new LLMError(
+          `Connection test failed (${res.status} ${res.statusText}): ${body.slice(0, 240)}`,
+          { code: "HTTP", status: res.status, responseBody: body },
+        );
+      }
+    } catch (err) {
+      if (err instanceof LLMError) {
+        throw err;
+      }
+      const isAbort = err instanceof Error && err.name === "AbortError";
+      if (isAbort) {
+        throw new LLMError(`Connection test timed out after ${probeTimeout}ms`, {
+          code: "TIMEOUT",
+          cause: err,
+        });
+      }
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      throw new LLMError(formatNetworkOrCorsMessage(modelsUrl, this.baseUrl, rawMessage), {
+        code: "CORS_OR_NETWORK",
+        cause: err,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    await this.complete({
+      messages: [{ role: "user", content: "ping" }],
+      maxTokens: 4,
+      temperature: 0,
+    });
+
+    return {
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      model: this.model,
+      checkedVia: "completion",
+    };
   }
 
   async complete(request: LLMCompletionRequest): Promise<LLMCompletionResponse> {

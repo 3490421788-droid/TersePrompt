@@ -1,2 +1,6 @@
 packages:
   - "packages/*"
+  - "apps/*"
+minimumReleaseAgeExclude:
+  - '@types/react@19.3.3'
+  - lucide-react@1.80.0

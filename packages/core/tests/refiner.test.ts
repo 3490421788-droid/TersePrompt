@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildAnalyzeMessages, buildRefineMessages } from "../src/engine/prompts.js";
 import { analyzePrompt, refinePrompt } from "../src/engine/refiner.js";
 import type {
   LLMCompletionRequest,
@@ -267,5 +268,14 @@ describe("two-stage refinement engine (analyzePrompt & refinePrompt)", () => {
     expect(refined.validation.valid).toBe(true);
     expect(refined.sections.targetFiles).toContain("src/routes/login.ts");
     expect(refined.estimatedTokens.refinedPrompt).toBeGreaterThan(0);
+  });
+
+  it("includes context relevance guardrails in both Stage-1 and Stage-2 system prompts", () => {
+    const analyzeMsgs = buildAnalyzeMessages("帮我清理 C 盘", MOCK_CONTEXT);
+    const refineMsgs = buildRefineMessages("帮我清理 C 盘", MOCK_CONTEXT);
+
+    expect(analyzeMsgs[0]?.content).toContain("CONTEXT RELEVANCE GUARD");
+    expect(analyzeMsgs[0]?.content).toContain("当前需求与挂载的项目上下文不匹配");
+    expect(refineMsgs[0]?.content).toContain("CONTEXT RELEVANCE GUARD");
   });
 });

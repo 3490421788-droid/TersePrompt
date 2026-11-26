@@ -6,15 +6,16 @@ TersePrompt 将开发者模糊的口语需求与本地代码库的轻量结构�
 
 ---
 
-## Architecture (Phase 1)
+## Architecture (Phase 1 & Phase 2)
 
 采用“一核多壳”的 `pnpm` + TypeScript (ESM, strict) Monorepo 结构：
 
-| Package | Name | 职责 |
+| Package / App | Name | 职责 |
 | :--- | :--- | :--- |
-| `packages/core` | `@terseprompt/core` | 轻量本地上下文扫描器（独立隔离在 `context/scanner.ts`）、两段式精炼引擎、Anti-Fluff 校验与原生 `fetch` OpenAI-Compatible 适配器；同时导出零 Node 依赖的 `@terseprompt/core/browser` 供后续 Web / Tauri 端复用 |
+| `packages/core` | `@terseprompt/core` | 轻量本地上下文扫描器（独立隔离在 `context/scanner.ts`）、两段式精炼引擎、Anti-Fluff 校验与原生 `fetch` OpenAI-Compatible 适配器；同时导出零 Node 依赖的 `@terseprompt/core/browser` 供 Web / Tauri 端直接复用 |
 | `packages/mcp` | `@terseprompt/mcp` | 基于 `@modelcontextprotocol/sdk` 的 STDIO MCP Server，暴露 `analyze_intent` 与 `refine_prompt` 两个工具（带短 TTL 上下文缓存） |
 | `packages/cli` | `@terseprompt/cli` (`tprompt`) | 本地终端调试工具，支持完整交互式澄清链路与 `--dry-run` 上下文快照/Token 估算模式 |
+| `apps/web` | `@terseprompt/web` | 基于 React + Vite + Tailwind CSS 的纯静态 Web 工作台（默认深色、支持浅色切换、免 Key 交互式 Demo、BYOK 本地配置、浏览器本地文件夹内存扫描），平台能力收敛在 `src/platform/adapter.ts` 以便 Phase 3 复用至 Tauri 桌面端 |
 
 ---
 
@@ -62,7 +63,19 @@ pnpm cli "给登录加个限流" --cwd ./
 pnpm cli "给登录加个限流" --cwd ./ --yes
 ```
 
-> 注：如果全局链接了 `packages/cli`，也可以直接运行 `tprompt "给登录加个限流" --cwd ./ --dry-run`。
+### 5. 启动纯静态 Web 体验版 (`apps/web`)
+
+```bash
+# 启动本地开发工作台（默认 http://localhost:5173）
+pnpm dev:web
+
+# 构建纯静态产物（输出至 apps/web/dist，零后端依赖）
+pnpm build:web
+```
+
+- **免 Key 体验**：打开即工作台，点击内置的 3 个样例即可体验完整“反问澄清 → 精炼 XML → 一键复制”流程。
+- **BYOK 直连**：点击右上角“模型设置”选择预设（DeepSeek / Gemini / OpenAI / OpenRouter / 本地 Ollama）并填入 API Key（仅存当前浏览器 `localStorage`，直连模型接口）。
+- **本地上下文**：支持直接粘贴 `tprompt --dry-run` 摘要，或在浏览器选择本地项目目录（纯内存提取目录树与依赖清单，自动过滤 `node_modules`/`.git`/`dist`/`.env*`，绝不上传文件）。
 
 ---
 

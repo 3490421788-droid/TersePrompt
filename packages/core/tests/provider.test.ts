@@ -137,4 +137,78 @@ describe("OpenAICompatibleProvider", () => {
       remoteProvider.complete({ messages: [{ role: "user", content: "hi" }] }),
     ).rejects.toThrow(LLMError);
   });
+
+  it("produces clear CORS_OR_NETWORK errors on browser TypeError fetch failures", async () => {
+    const corsFailFetch: typeof fetch = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+
+    const remoteProvider = new OpenAICompatibleProvider({
+      apiKey: "test-key",
+      baseUrl: "https://api.deepseek.com/v1",
+      model: "deepseek-flash",
+      fetchImpl: corsFailFetch,
+    });
+
+    await expect(
+      remoteProvider.complete({ messages: [{ role: "user", content: "hi" }] }),
+    ).rejects.toMatchObject({
+      name: "LLMError",
+      code: "CORS_OR_NETWORK",
+      message: expect.stringContaining("CORS"),
+    });
+
+    const ollamaProvider = new OpenAICompatibleProvider({
+      baseUrl: "http://localhost:11434/v1",
+      model: "qwen2.5-coder:7b",
+      fetchImpl: corsFailFetch,
+    });
+
+    await expect(
+      ollamaProvider.testConnection(),
+    ).rejects.toMatchObject({
+      name: "LLMError",
+      code: "CORS_OR_NETWORK",
+      message: expect.stringContaining("OLLAMA_ORIGINS"),
+    });
+  });
+
+  it("verifies connection via /models and falls back to minimal completion on 404", async () => {
+    const modelsOkFetch: typeof fetch = async (input) => {
+      expect(String(input)).toBe("https://api.deepseek.com/v1/models");
+      return new Response(JSON.stringify({ data: [{ id: "deepseek-flash" }] }), { status: 200 });
+    };
+
+    const p1 = new OpenAICompatibleProvider({
+      apiKey: "sk-test",
+      baseUrl: "https://api.deepseek.com/v1",
+      model: "deepseek-flash",
+      fetchImpl: modelsOkFetch,
+    });
+    const res1 = await p1.testConnection();
+    expect(res1.ok).toBe(true);
+    expect(res1.checkedVia).toBe("models");
+
+    let calls = 0;
+    const fallbackFetch: typeof fetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response("not found", { status: 404, statusText: "Not Found" });
+      }
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "OK" } }] }),
+        { status: 200 },
+      );
+    };
+
+    const p2 = new OpenAICompatibleProvider({
+      apiKey: "sk-test",
+      baseUrl: "https://custom-proxy.example.com/v1",
+      model: "custom-model",
+      fetchImpl: fallbackFetch,
+    });
+    const res2 = await p2.testConnection();
+    expect(res2.ok).toBe(true);
+    expect(res2.checkedVia).toBe("completion");
+  });
 });

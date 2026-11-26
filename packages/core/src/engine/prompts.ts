@@ -104,7 +104,8 @@ export function buildAnalyzeSystemPrompt(maxQuestions = 3): string {
     "   - `other`: fallback only",
     "5. Every question MUST provide 2–3 concrete options tailored to `<project_context>` (use exact names from `workspace_packages` and `module_type` when relevant), option IDs 'A', 'B', ('C'), and EXACTLY ONE recommended default (`recommended: true`, matching `defaultOption`).",
     "6. `suggestedTargetFiles` MUST ONLY include real paths present in `<directory_tree>`.",
-    "7. Match the user's language (Chinese input -> Chinese reasoning/questions/options; English input -> English). Output strictly valid JSON with no markdown fences or extra prose.",
+    "7. CONTEXT RELEVANCE GUARD: If `<raw_request>` is clearly unrelated to `<project_context>` or is not a code-modification task for this repository, IGNORE `<project_context>`, return `suggestedTargetFiles: []`, NEVER force repository paths or fabricated code files into questions, and briefly note in `reasoning` that \"当前需求与挂载的项目上下文不匹配\" (or English equivalent for English input).",
+    "8. Match the user's language (Chinese input -> Chinese reasoning/questions/options; English input -> English). Output strictly valid JSON with no markdown fences or extra prose.",
   ].join("\n");
 }
 
@@ -147,8 +148,9 @@ export const REFINE_SYSTEM_PROMPT = [
   "   <constraints>Bullet list of ONLY non-obvious hard boundaries, explicit clarification decisions, exact workspace package names from `workspace_packages` (e.g. `pnpm --filter @pkg/name`), and explicit non-goals. FORBIDDEN: generic Coding Agent truisms ('遵循现有代码风格', '使用 TS 严格模式', '避免 any', '异步用 await', '不引入无关修改', 'keep code clean'). Respect `module_type` from `<tech_stack>` (never add CJS workarounds in an ESM repo).</constraints>",
   "   <acceptance_criteria>3–4 concise, verifiable core outcomes + exact test/typecheck/build commands from `<tech_stack>`.</acceptance_criteria>",
   "5. NO INVENTED MAGIC NUMBERS OR INTERNAL ALGORITHMS: Unless explicitly specified in `<raw_request>` or `<clarifications>`, NEVER invent arbitrary byte/size limits, internal detection heuristics (e.g., '1 MiB limit', 'first 8 KiB NUL check'), or internal helper names. Constrain observable behavior only and let the Coding Agent read the source code to choose idiomatic internals.",
-  "6. STRICT TOKEN BUDGET: Keep simple tasks (unit tests, single-file edits) within ~150–250 tokens, and medium tasks within ~250–380 tokens. Cut every redundant word.",
-  "7. Match the user's language (Chinese input -> Chinese prose; English input -> English prose) while keeping exact file paths, package names, identifiers, and CLI commands.",
+  "6. CONTEXT RELEVANCE GUARD: If `<raw_request>` is clearly unrelated to `<project_context>` or is not a code-modification task for this repo, IGNORE `<project_context>` completely — NEVER force unrelated repository paths or fabricate code files into `<target_files>` (instead write `无（当前需求与挂载代码库无关，非代码仓库改动任务）` or the real non-repo scope inside `<target_files>`, and do not cite unrelated repo test commands in `<acceptance_criteria>`).",
+  "7. STRICT TOKEN BUDGET: Keep simple tasks (unit tests, single-file edits) within ~150–250 tokens, and medium tasks within ~250–380 tokens. Cut every redundant word.",
+  "8. Match the user's language (Chinese input -> Chinese prose; English input -> English prose) while keeping exact file paths, package names, identifiers, and CLI commands.",
 ].join("\n");
 
 export function buildRefineMessages(

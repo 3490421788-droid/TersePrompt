@@ -1,0 +1,310 @@
+@import "tailwindcss";
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #09090b;
+  --bg-pane-output: #0d0d10;
+  --bg-surface: #111113;
+  --bg-subtle: rgba(255, 255, 255, 0.035);
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(255, 255, 255, 0.09);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-hover: rgba(255, 255, 255, 0.15);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --cta-bg: #f4f4f5;
+  --cta-hover: #ffffff;
+  --cta-fg: #09090b;
+  --dot-ok: #34d399;
+  --dot-warn: #f59e0b;
+  --badge-ok-bg: rgba(16, 185, 129, 0.08);
+  --badge-ok-fg: #6ee7b7;
+  --badge-ok-border: rgba(16, 185, 129, 0.2);
+  --badge-warn-bg: rgba(245, 158, 11, 0.08);
+  --badge-warn-fg: #fcd34d;
+  --badge-warn-border: rgba(245, 158, 11, 0.2);
+  --danger-bg: rgba(244, 63, 94, 0.08);
+  --danger-fg: #fda4af;
+  --danger-border: rgba(244, 63, 94, 0.24);
+  --xml-tag: #a5b4fc;
+  --xml-body: #e4e4e7;
+  --focus-ring: rgba(250, 250, 250, 0.45);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.12);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.22);
+  --shadow-drawer: -16px 0 48px rgba(0, 0, 0, 0.65);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #fafafa;
+  --bg-pane-output: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f4f4f5;
+  --bg-hover: #ececef;
+  --bg-active: #e4e4e7;
+  --border: #e4e4e7;
+  --border-hover: #d4d4d8;
+  --border-strong: #a1a1aa;
+  --text-primary: #09090b;
+  --text-secondary: #52525b;
+  --text-muted: #71717a;
+  --cta-bg: #18181b;
+  --cta-hover: #09090b;
+  --cta-fg: #fafafa;
+  --dot-ok: #10b981;
+  --dot-warn: #d97706;
+  --badge-ok-bg: rgba(16, 185, 129, 0.08);
+  --badge-ok-fg: #047857;
+  --badge-ok-border: rgba(16, 185, 129, 0.24);
+  --badge-warn-bg: rgba(217, 119, 6, 0.08);
+  --badge-warn-fg: #b45309;
+  --badge-warn-border: rgba(217, 119, 6, 0.24);
+  --danger-bg: rgba(225, 29, 72, 0.06);
+  --danger-fg: #be123c;
+  --danger-border: rgba(225, 29, 72, 0.22);
+  --xml-tag: #4f46e5;
+  --xml-body: #27272a;
+  --focus-ring: rgba(24, 24, 27, 0.35);
+  --scrollbar-thumb: rgba(24, 24, 27, 0.14);
+  --scrollbar-thumb-hover: rgba(24, 24, 27, 0.26);
+  --shadow-drawer: -12px 0 36px rgba(9, 9, 11, 0.1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family:
+    "Inter",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei",
+    sans-serif;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  caret-color: var(--text-primary);
+}
+
+body {
+  font-size: 14px;
+}
+
+::selection {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+code,
+pre,
+.font-mono {
+  font-family:
+    "JetBrains Mono",
+    "Cascadia Code",
+    "Fira Code",
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+textarea.tp-bare-input:focus-visible {
+  outline: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Delicate neutral scrollbars for independent split-pane scrolling */
+.tp-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.tp-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.tp-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tp-scroll::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+.tp-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* Primary & Ghost interactive button tokens */
+.tp-btn-primary {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.tp-btn-primary:hover:not(:disabled) {
+  background: var(--cta-hover);
+}
+
+.tp-btn-ghost {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.tp-btn-ghost:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+
+.tp-btn-subtle {
+  background: transparent;
+  color: var(--text-muted);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.tp-btn-subtle:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* 50/50 default resizable dual-pane split at >= 840px */
+@media (min-width: 840px) {
+  .tp-split-main {
+    display: grid;
+    grid-template-columns: minmax(280px, var(--split-left, 50%)) 1px minmax(300px, 1fr);
+  }
+}
+
+.tp-resizer {
+  position: relative;
+  background: var(--border);
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+  transition: background-color 140ms ease;
+}
+
+.tp-resizer::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+  z-index: 10;
+}
+
+.tp-resizer:hover,
+.tp-resizer[data-dragging="true"] {
+  background: var(--border-strong);
+}
+
+.tp-resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 28px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: var(--border-strong);
+  opacity: 0;
+  transition: opacity 140ms ease;
+  pointer-events: none;
+  z-index: 11;
+}
+
+.tp-resizer:hover::after,
+.tp-resizer[data-dragging="true"]::after {
+  opacity: 1;
+}
+
+/* Native top-layer <dialog> right-side drawer */
+dialog.tp-drawer {
+  inset: 0;
+  width: 100dvw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  color: var(--text-primary);
+}
+
+dialog.tp-drawer::backdrop {
+  background: rgba(0, 0, 0, 0.56);
+}
+
+dialog.tp-drawer[open] .tp-drawer-sheet {
+  animation: tp-slide-in 170ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes tp-slide-in {
+  from {
+    transform: translateX(20px);
+    opacity: 0.75;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.tp-drawer[open] .tp-drawer-sheet {
+    animation: none;
+  }
+}
+
+.tp-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--bg-subtle) 25%,
+    var(--bg-hover) 50%,
+    var(--bg-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: tp-shimmer 1.35s ease-in-out infinite;
+}
+
+@keyframes tp-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
