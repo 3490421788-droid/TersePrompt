@@ -11,8 +11,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 #[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, IsWindow,
-    SetForegroundWindow, SetWindowPos, GA_ROOT, GWL_EXSTYLE, SWP_NOACTIVATE, SWP_NOMOVE,
+    GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
+    IsWindow, SetForegroundWindow, SetWindowPos, GA_ROOT, GWL_EXSTYLE, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, WS_EX_TOPMOST,
 };
 
@@ -25,10 +25,22 @@ const SHELL_WINDOW_CLASSES: &[&str] = &[
     "WorkerW",
 ];
 
-fn is_shell_window_class(class_name: &str) -> bool {
+pub fn is_shell_window_class(class_name: &str) -> bool {
     SHELL_WINDOW_CLASSES
         .iter()
         .any(|candidate| candidate.eq_ignore_ascii_case(class_name))
+}
+
+/// Pure predicate deciding whether a window handle may be recorded as an external target window.
+/// Strictly rejects any window belonging to TersePrompt's own PID (both `orb` and `main`, plus
+/// WebView2 child HWNDs / native popup menus) as well as Windows shell/taskbar/desktop hosts.
+pub fn is_external_window_allowed(
+    hwnd: isize,
+    window_pid: u32,
+    self_pid: u32,
+    class_name: &str,
+) -> bool {
+    hwnd != 0 && window_pid != 0 && window_pid != self_pid && !is_shell_window_class(class_name)
 }
 
 /// Captures the OS handle of the currently focused foreground window.
@@ -65,25 +77,93 @@ pub fn get_root_window(hwnd: isize) -> isize {
     }
 }
 
-/// Returns true when the handle belongs to the Windows taskbar, tray overflow, or desktop host.
-pub fn is_shell_window(hwnd: isize) -> bool {
+/// Returns the owning OS process ID of `hwnd` (0 if unavailable).
+pub fn get_window_pid(hwnd: isize) -> u32 {
     #[cfg(windows)]
     {
         if hwnd == 0 {
-            return false;
+            return 0;
+        }
+        let mut pid: u32 = 0;
+        unsafe {
+            let _ = GetWindowThreadProcessId(hwnd as HWND, &mut pid as *mut u32);
+        }
+        pid
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+        0
+    }
+}
+
+/// Reads the Win32 class name of `hwnd` (empty string on non-Windows or error).
+pub fn get_window_class_name(hwnd: isize) -> String {
+    #[cfg(windows)]
+    {
+        if hwnd == 0 {
+            return String::new();
         }
         let mut buf = [0u16; 128];
         let len = unsafe { GetClassNameW(hwnd as HWND, buf.as_mut_ptr(), buf.len() as i32) };
         if len <= 0 {
-            return false;
+            return String::new();
         }
-        let class_name = String::from_utf16_lossy(&buf[..len as usize]);
-        is_shell_window_class(&class_name)
+        String::from_utf16_lossy(&buf[..len as usize])
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+        String::new()
+    }
+}
+
+/// Returns true when the handle belongs to the Windows taskbar, tray overflow, or desktop host.
+pub fn is_shell_window(hwnd: isize) -> bool {
+    let class_name = get_window_class_name(hwnd);
+    !class_name.is_empty() && is_shell_window_class(&class_name)
+}
+
+/// Returns true iff `hwnd` belongs to the current TersePrompt process (e.g. `orb` or `main`).
+pub fn is_own_process_window(hwnd: isize) -> bool {
+    #[cfg(windows)]
+    {
+        let pid = get_window_pid(hwnd);
+        pid != 0 && pid == std::process::id()
     }
     #[cfg(not(windows))]
     {
         let _ = hwnd;
         false
+    }
+}
+
+/// Returns the root HWND of `raw_hwnd` if and only if it belongs to an external application
+/// (NOT TersePrompt's own PID and NOT a Windows shell/tray/desktop window).
+pub fn resolve_external_target_window(raw_hwnd: isize) -> Option<isize> {
+    #[cfg(windows)]
+    {
+        let root = get_root_window(raw_hwnd);
+        if root == 0 {
+            return None;
+        }
+        unsafe {
+            if IsWindow(root as HWND) == 0 {
+                return None;
+            }
+        }
+        let pid = get_window_pid(root);
+        let class_name = get_window_class_name(root);
+        if is_external_window_allowed(root, pid, std::process::id(), &class_name) {
+            Some(root)
+        } else {
+            None
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = raw_hwnd;
+        None
     }
 }
 
@@ -96,7 +176,7 @@ pub fn yield_behind_window(self_hwnd: isize, target_hwnd: isize) {
         if self_hwnd == 0 || target_hwnd == 0 || self_hwnd == target_hwnd {
             return;
         }
-        if is_shell_window(target_hwnd) {
+        if is_own_process_window(target_hwnd) || is_shell_window(target_hwnd) {
             return;
         }
         unsafe {
@@ -104,7 +184,6 @@ pub fn yield_behind_window(self_hwnd: isize, target_hwnd: isize) {
             if IsWindow(target) == 0 {
                 return;
             }
-            // If target is already topmost, clearing WS_EX_TOPMOST on self_hwnd already places us behind it.
             let ex_style = GetWindowLongPtrW(target, GWL_EXSTYLE);
             if (ex_style & (WS_EX_TOPMOST as isize)) != 0 {
                 return;
@@ -130,7 +209,7 @@ pub fn yield_behind_window(self_hwnd: isize, target_hwnd: isize) {
 pub fn restore_foreground_window(hwnd: isize) {
     #[cfg(windows)]
     {
-        if hwnd == 0 {
+        if hwnd == 0 || is_own_process_window(hwnd) {
             return;
         }
         unsafe {
@@ -338,5 +417,52 @@ mod tests {
         assert!(is_shell_window_class("WorkerW"));
         assert!(!is_shell_window_class("Chrome_WidgetWin_1"));
         assert!(!is_shell_window_class("Notepad"));
+    }
+
+    #[test]
+    fn filters_own_pid_and_shell_windows_while_accepting_external_apps() {
+        let self_pid = 4242;
+        // Reject own process windows (orb, main, child WebView2)
+        assert!(!is_external_window_allowed(
+            0x1001,
+            self_pid,
+            self_pid,
+            "WRY_WINDOW"
+        ));
+        assert!(!is_external_window_allowed(
+            0x1002,
+            self_pid,
+            self_pid,
+            "Chrome_WidgetWin_1"
+        ));
+        // Reject invalid HWND or zero PID
+        assert!(!is_external_window_allowed(0, 9999, self_pid, "Notepad"));
+        assert!(!is_external_window_allowed(0x2001, 0, self_pid, "Notepad"));
+        // Reject shell / taskbar / desktop hosts
+        assert!(!is_external_window_allowed(
+            0x3001,
+            1000,
+            self_pid,
+            "Shell_TrayWnd"
+        ));
+        assert!(!is_external_window_allowed(
+            0x3002,
+            1000,
+            self_pid,
+            "Progman"
+        ));
+        // Accept external IDE / Antigravity / Notepad / Terminal windows
+        assert!(is_external_window_allowed(
+            0x4001,
+            8888,
+            self_pid,
+            "Chrome_WidgetWin_1"
+        ));
+        assert!(is_external_window_allowed(
+            0x4002,
+            7777,
+            self_pid,
+            "Notepad"
+        ));
     }
 }

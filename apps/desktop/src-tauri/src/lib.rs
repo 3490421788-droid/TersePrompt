@@ -2,12 +2,17 @@ mod commands;
 mod input_sim;
 mod scanner;
 mod tray;
+mod window_layout;
 
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::commands::{
-    handle_main_window_focus_changed, spawn_stealth_grab_selection, toggle_main_window, AppState,
+    emit_orb_state, handle_main_window_focus_changed, hide_main_window_internal,
+    initialize_main_position, initialize_orb_position, schedule_main_position_save,
+    schedule_orb_position_save, set_orb_visible_state, spawn_external_foreground_tracker,
+    spawn_stealth_grab_selection, toggle_main_window, toggle_main_window_from_orb, AppState,
+    ORB_MENU_HIDE_ORB, ORB_MENU_QUIT, ORB_MENU_TOGGLE_PANEL,
 };
 
 fn register_global_shortcuts(app: &tauri::App) {
@@ -24,7 +29,7 @@ fn register_global_shortcuts(app: &tauri::App) {
             toggle_main_window(app_handle);
         }
     }) {
-        Ok(()) => eprintln!("[TersePrompt] Global shortcut registered: Alt+Shift+P (toggle window)"),
+        Ok(()) => eprintln!("[TersePrompt] Global shortcut registered: Alt+Shift+P (toggle panel)"),
         Err(err) => eprintln!("[TersePrompt] Warning: failed to register Alt+Shift+P: {err}"),
     }
 
@@ -62,32 +67,74 @@ pub fn run() {
             commands::set_always_on_top,
             commands::hide_window,
             commands::load_env_provider_defaults,
+            commands::toggle_main_from_orb,
+            commands::start_orb_dragging,
+            commands::show_orb_context_menu,
+            commands::set_orb_visible,
+            commands::get_orb_state,
+            commands::set_busy_state,
+            commands::capture_external_focus,
+            commands::set_main_panel_height,
         ])
-        .on_window_event(|window, event| {
-            if window.label() != "main" {
-                return;
+        .on_menu_event(|app_handle, event| match event.id().as_ref() {
+            ORB_MENU_TOGGLE_PANEL => {
+                toggle_main_window_from_orb(app_handle);
             }
-            match event {
-                // Closing the floating pane hides it to the system tray instead of quitting.
+            ORB_MENU_HIDE_ORB => {
+                let _ = set_orb_visible_state(app_handle, false);
+            }
+            ORB_MENU_QUIT => {
+                app_handle.exit(0);
+            }
+            _ => {}
+        })
+        .on_window_event(|window, event| match window.label() {
+            "main" => match event {
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
-                    let _ = window.set_always_on_top(false);
-                    let _ = window.hide();
+                    let _ = hide_main_window_internal(window.app_handle());
                 }
-                // Yield foreground cleanly on blur; restore always-on-top when refocused if pinned.
                 WindowEvent::Focused(focused) => {
                     handle_main_window_focus_changed(window.app_handle(), window, *focused);
                 }
+                WindowEvent::Moved(pos) => {
+                    if window.is_visible().unwrap_or(false)
+                        && !window.is_minimized().unwrap_or(false)
+                    {
+                        schedule_main_position_save(window.app_handle(), pos.x, pos.y);
+                    }
+                }
                 _ => {}
-            }
+            },
+            "orb" => match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = set_orb_visible_state(window.app_handle(), false);
+                }
+                WindowEvent::Moved(pos) => {
+                    if window.is_visible().unwrap_or(false)
+                        && !window.is_minimized().unwrap_or(false)
+                    {
+                        schedule_orb_position_save(window.app_handle(), pos.x, pos.y);
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
         })
         .setup(|app| {
             tray::setup_system_tray(app)?;
             register_global_shortcuts(app);
 
+            let handle = app.handle().clone();
+            initialize_orb_position(&handle);
+            initialize_main_position(&handle);
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.set_always_on_top(true);
             }
+            emit_orb_state(&handle);
+            spawn_external_foreground_tracker(handle);
+
             Ok(())
         })
         .run(tauri::generate_context!())

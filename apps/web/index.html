@@ -9,9 +9,21 @@
         try {
           var stored = localStorage.getItem("terseprompt.theme");
           var theme = stored === "light" ? "light" : "dark";
-          document.documentElement.dataset.theme = theme;
+          var root = document.documentElement;
+          root.dataset.theme = theme;
           var meta = document.querySelector('meta[name="color-scheme"]');
           if (meta) meta.setAttribute("content", theme);
+
+          var params = new URLSearchParams(window.location.search);
+          var view = params.get("view");
+          var isTauri = Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__);
+          if (view === "orb") {
+            root.dataset.view = "orb";
+            root.dataset.surface = "transparent";
+          } else if (isTauri) {
+            root.dataset.view = "spotlight";
+            root.dataset.surface = "transparent";
+          }
         } catch (e) {}
       })();
     </script>

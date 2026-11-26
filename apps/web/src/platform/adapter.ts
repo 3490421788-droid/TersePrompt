@@ -26,10 +26,18 @@ export interface WriteBackResult {
   warning?: string;
 }
 
+export interface OrbState {
+  panelOpen: boolean;
+  busy: boolean;
+}
+
+export type DesktopViewMode = "orb" | "spotlight" | "web";
+
 export interface DesktopEventHandlers {
   onGrabbedText?: (text: string) => void;
   onAlwaysOnTopChanged?: (pinned: boolean) => void;
-  onWindowShown?: () => void;
+  onWindowShown?: (source?: string) => void;
+  onOrbStateChanged?: (state: OrbState) => void;
 }
 
 export interface SelectedDirectoryFile {
@@ -67,6 +75,9 @@ export interface PlatformAdapter {
   getAlwaysOnTop?: () => Promise<boolean>;
   setAlwaysOnTop?: (pinned: boolean) => Promise<boolean>;
   hideWindow?: () => Promise<void>;
+  setMainPanelHeight?: (logicalHeight: number) => Promise<number>;
+  setBusyState?: (busy: boolean) => Promise<void>;
+  toggleMainFromOrb?: () => Promise<void>;
   loadEnvProviderDefaults?: () => Promise<ProviderSettings | null>;
   subscribeDesktopEvents?: (handlers: DesktopEventHandlers) => Promise<() => void>;
 }
@@ -104,6 +115,17 @@ export function isTauriRuntime(): boolean {
   if (typeof window === "undefined") return false;
   const win = window as unknown as TauriWindowLike;
   return Boolean(win.__TAURI_INTERNALS__ || win.__TAURI__);
+}
+
+export function resolveDesktopViewMode(
+  search: string,
+  tauriRuntime: boolean,
+): DesktopViewMode {
+  const params = new URLSearchParams(search);
+  if (params.get("view") === "orb") {
+    return "orb";
+  }
+  return tauriRuntime ? "spotlight" : "web";
 }
 
 function invokeTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -417,6 +439,18 @@ export function createTauriPlatformAdapter(): PlatformAdapter {
       return invokeTauri<void>("hide_window");
     },
 
+    setMainPanelHeight(logicalHeight: number): Promise<number> {
+      return invokeTauri<number>("set_main_panel_height", { logicalHeight });
+    },
+
+    setBusyState(busy: boolean): Promise<void> {
+      return invokeTauri<void>("set_busy_state", { busy });
+    },
+
+    toggleMainFromOrb(): Promise<void> {
+      return invokeTauri<void>("toggle_main_from_orb");
+    },
+
     loadEnvProviderDefaults(): Promise<ProviderSettings | null> {
       return invokeTauri<ProviderSettings | null>("load_env_provider_defaults");
     },
@@ -455,8 +489,22 @@ export function createTauriPlatformAdapter(): PlatformAdapter {
       if (handlers.onWindowShown) {
         const cb = handlers.onWindowShown;
         unsubs.push(
-          await listenTauriEvent<unknown>("terseprompt://window-shown", () => {
-            cb();
+          await listenTauriEvent<{ source?: string } | null>(
+            "terseprompt://window-shown",
+            (payload) => {
+              cb(typeof payload?.source === "string" ? payload.source : undefined);
+            },
+          ),
+        );
+      }
+
+      if (handlers.onOrbStateChanged) {
+        const cb = handlers.onOrbStateChanged;
+        unsubs.push(
+          await listenTauriEvent<OrbState>("terseprompt://orb-state", (payload) => {
+            if (payload && typeof payload.panelOpen === "boolean") {
+              cb({ panelOpen: payload.panelOpen, busy: Boolean(payload.busy) });
+            }
           }),
         );
       }

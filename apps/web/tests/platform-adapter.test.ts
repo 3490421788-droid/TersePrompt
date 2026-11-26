@@ -3,6 +3,7 @@ import {
   createDefaultDesktopPrefs,
   createWebPlatformAdapter,
   isTauriRuntime,
+  resolveDesktopViewMode,
   upsertRecentWorkspaceList,
 } from "../src/platform/adapter.js";
 
@@ -14,6 +15,15 @@ describe("apps/web platform adapter & desktop bridge helpers", () => {
     expect(webAdapter.isDesktop).toBe(false);
     expect(webAdapter.scanWorkspacePath).toBeUndefined();
     expect(webAdapter.writeBackToPreviousWindow).toBeUndefined();
+    expect(webAdapter.setMainPanelHeight).toBeUndefined();
+    expect(webAdapter.toggleMainFromOrb).toBeUndefined();
+  });
+
+  it("routes view modes accurately between pure web, Spotlight main, and floating orb", () => {
+    expect(resolveDesktopViewMode("", false)).toBe("web");
+    expect(resolveDesktopViewMode("", true)).toBe("spotlight");
+    expect(resolveDesktopViewMode("?view=orb", true)).toBe("orb");
+    expect(resolveDesktopViewMode("?view=orb", false)).toBe("orb");
   });
 
   it("deduplicates case-insensitively and caps recent workspaces to 5 entries", () => {

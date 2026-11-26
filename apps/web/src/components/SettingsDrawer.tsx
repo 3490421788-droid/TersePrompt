@@ -423,9 +423,9 @@ export function SettingsDrawer({
                 >
                   {[
                     ["Alt + Shift + P", "全局唤起 / 隐藏浮窗"],
-                    ["Alt + Shift + O", "无痕抓取当前选中文本"],
+                    ["Alt + Shift + O / 0", "无痕抓取当前选中文本"],
                     ["Ctrl + Shift + Enter", "一键贴回上一个窗口"],
-                    ["Esc", "隐藏至系统托盘"],
+                    ["Esc", "隐藏面板（悬浮球留桌面）"],
                   ].map(([keys, desc]) => (
                     <div
                       key={keys}
