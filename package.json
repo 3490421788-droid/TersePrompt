@@ -2,7 +2,27 @@
   "name": "terseprompt",
   "version": "0.1.0",
   "private": true,
-  "description": "Context-aware prompt refinement engine for Coding Agents.",
+  "description": "Dual-mode (General & Coding) context-aware prompt refinement engine with Tauri v2 floating orb, Spotlight UI, pure static Web workbench, MCP server, and CLI.",
+  "license": "MIT",
+  "homepage": "https://github.com/3490421788-droid/TersePrompt#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/3490421788-droid/TersePrompt.git"
+  },
+  "bugs": {
+    "url": "https://github.com/3490421788-droid/TersePrompt/issues"
+  },
+  "keywords": [
+    "prompt-engineering",
+    "ai-assistant",
+    "coding-agent",
+    "mcp",
+    "tauri",
+    "spotlight",
+    "anti-fluff",
+    "typescript",
+    "rust"
+  ],
   "type": "module",
   "packageManager": "pnpm@11.20.0",
   "engines": {

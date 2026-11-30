@@ -1,7 +1,20 @@
 {
   "name": "@terseprompt/mcp",
   "version": "0.1.0",
-  "description": "STDIO MCP Server exposing analyze_intent and refine_prompt tools for Coding Agents.",
+  "description": "STDIO MCP Server exposing dual-mode analyze_intent and refine_prompt tools for Coding Agents and AI clients.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/3490421788-droid/TersePrompt.git",
+    "directory": "packages/mcp"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "prompt-refinement",
+    "coding-agent",
+    "terseprompt"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

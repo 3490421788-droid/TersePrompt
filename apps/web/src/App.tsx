@@ -17,6 +17,7 @@ import {
   type AnalyzeResult,
   type ClarificationAnswers,
   type ProjectContext,
+  type PromptMode,
   type RefineResult,
 } from "@terseprompt/core/browser";
 import {
@@ -39,10 +40,15 @@ import {
 import {
   buildDemoRefineResult,
   DEMO_PROJECT_CONTEXT,
-  DEMO_SCENARIOS,
   findMatchingDemoScenario,
+  getDemoScenariosForMode,
   type DemoScenario,
 } from "./demo/scenarios";
+import {
+  isContextVisibleForMode,
+  reconcileStateOnModeSwitch,
+  shouldShowXmlToggleForMode,
+} from "./mode/mode-state";
 import {
   createDefaultSettings,
   defaultPlatformAdapter,
@@ -64,6 +70,9 @@ const DEMO_SHORT_LABELS: Record<string, string> = {
   "vague-scanner": "模糊优化",
   "explicit-test": "明确指令",
   "implicit-cli-copy": "隐含路径",
+  "general-clean-cdrive": "安全清理电脑",
+  "general-weekly-report": "整理工作周报",
+  "general-clear-copy": "明确短指令",
 };
 
 const SPLIT_STORAGE_KEY = "terseprompt.splitRatio";
@@ -142,6 +151,7 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
   const [boundWorkspacePath, setBoundWorkspacePath] = useState<string | null>(null);
   const [alwaysOnTop, setAlwaysOnTop] = useState<boolean>(true);
   const [theme, setTheme] = useState<ThemeMode>(() => platform.loadTheme());
+  const [promptMode, setPromptMode] = useState<PromptMode>(() => platform.loadPromptMode());
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [rawPrompt, setRawPrompt] = useState("");
@@ -357,6 +367,12 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
   const liveReady = useMemo(() => isProviderReady(settings), [settings]);
   const rawTokenEst = useMemo(() => estimateTokens(rawPrompt), [rawPrompt]);
   const isBusy = phase === "analyzing" || phase === "refining";
+  const activeModeScenarios = useMemo(
+    () => getDemoScenariosForMode(promptMode),
+    [promptMode],
+  );
+  const showContextSection = isContextVisibleForMode(promptMode);
+  const showXmlToggle = shouldShowXmlToggleForMode(promptMode);
 
   function createLiveProvider(): OpenAICompatibleProvider {
     return new OpenAICompatibleProvider({
@@ -370,6 +386,36 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
     const next: ThemeMode = theme === "dark" ? "light" : "dark";
     setTheme(next);
     platform.saveTheme(next);
+  }
+
+  function handleChangePromptMode(nextMode: PromptMode) {
+    if (nextMode === promptMode || isBusy) return;
+    const isOtherModeDemo = getDemoScenariosForMode(promptMode).some(
+      (s) => s.rawPrompt === rawPrompt.trim(),
+    );
+    const plan = reconcileStateOnModeSwitch({
+      rawPrompt,
+      phase,
+      isOtherModeDemo,
+    });
+
+    setPromptMode(nextMode);
+    platform.savePromptMode(nextMode);
+
+    if (plan.clearPrompt) {
+      setRawPrompt("");
+      setContextState((prev) => reconcileContextOnPromptEdit(prev, "", null));
+    }
+    if (plan.resetFlow) {
+      setActiveDemo(null);
+      setAnalysis(null);
+      setSelections({});
+      setRefineResult(null);
+      setErrorMessage(null);
+      setCopied(false);
+      setWriteBackFeedback(null);
+      setPhase("idle");
+    }
   }
 
   function handleSaveSettings(next: ProviderSettings) {
@@ -432,13 +478,22 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
 
   async function runStage2Live(
     input: string,
-    ctx: ProjectContext,
+    ctx: ProjectContext | null,
     answers?: ClarificationAnswers,
+    modeOverride?: PromptMode,
   ) {
+    const effectiveMode = modeOverride ?? promptMode;
+    const effectiveCtx = effectiveMode === "general" ? null : ctx;
     setPhase("refining");
     setErrorMessage(null);
     try {
-      const result = await refinePrompt(input, ctx, answers, createLiveProvider());
+      const result = await refinePrompt(
+        input,
+        effectiveCtx,
+        answers,
+        createLiveProvider(),
+        effectiveMode,
+      );
       setRefineResult(result);
       setPhase("done");
     } catch (err) {
@@ -455,7 +510,7 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
     const effectiveState = overrideContextState ?? contextState;
 
     if (!input) {
-      setErrorMessage("请先输入开发需求，或点击右上角快捷样例体验。");
+      setErrorMessage("请先输入需求内容，或点击右上角快捷样例体验。");
       return;
     }
 
@@ -464,13 +519,13 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
     setCopied(false);
 
     if (!liveReady) {
-      const matchedDemo = findMatchingDemoScenario(input);
+      const matchedDemo = findMatchingDemoScenario(input, promptMode);
       if (!matchedDemo) {
         setActiveDemo(null);
         setAnalysis(null);
         setPhase("idle");
         setErrorMessage(
-          "当前处于免 Key Demo 模式，仅支持内置 3 个样例。点击右上角「设置」填写 API Key 或本地 Ollama 端点即可提纯任意需求。",
+          "当前处于免 Key Demo 模式，仅支持当前模式内置的 3 个样例。点击右上角「设置」填写 API Key 或本地 Ollama 端点即可提纯任意需求。",
         );
         return;
       }
@@ -488,7 +543,7 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
         await new Promise((r) => window.setTimeout(r, 180));
         const demoRefined = buildDemoRefineResult(
           matchedDemo,
-          resolveContextForEngine(effectiveState),
+          promptMode === "general" ? null : resolveContextForEngine(effectiveState),
         );
         setRefineResult(demoRefined);
         setPhase("done");
@@ -500,15 +555,16 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
 
     setActiveDemo(null);
     setPhase("analyzing");
-    const ctx = resolveContextForEngine(effectiveState);
+    const ctx =
+      promptMode === "general" ? null : resolveContextForEngine(effectiveState);
 
     try {
-      const stage1 = await analyzePrompt(input, ctx, createLiveProvider());
+      const stage1 = await analyzePrompt(input, ctx, createLiveProvider(), promptMode);
       setAnalysis(stage1);
       setSelections(initQuestionSelections(stage1));
 
       if (!stage1.needsClarification) {
-        await runStage2Live(input, ctx);
+        await runStage2Live(input, ctx, undefined, promptMode);
       } else {
         setPhase("clarifying");
       }
@@ -531,13 +587,14 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
     setActiveDemo(null);
     setAnalysis(null);
     setRefineResult(null);
-    await runStage2Live(input, resolveContextForEngine(contextState));
+    const ctx = promptMode === "general" ? null : resolveContextForEngine(contextState);
+    await runStage2Live(input, ctx, undefined, promptMode);
   }
 
   async function handleGenerateFromClarifications(useDefaultsOnly: boolean) {
     if (!analysis) return;
     const answers = buildClarificationsMap(analysis, selections, useDefaultsOnly);
-    const ctx = resolveContextForEngine(contextState);
+    const ctx = promptMode === "general" ? null : resolveContextForEngine(contextState);
 
     if (activeDemo && !liveReady) {
       setPhase("refining");
@@ -548,18 +605,19 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
       return;
     }
 
-    await runStage2Live(rawPrompt.trim(), ctx, answers);
+    await runStage2Live(rawPrompt.trim(), ctx, answers, promptMode);
   }
 
   function handleSelectDemo(scenario: DemoScenario) {
     setRawPrompt(scenario.rawPrompt);
     setActiveDemo(scenario);
-    const nextCtxState = attachDemoContextIfEmpty(
-      contextState,
-      DEMO_PROJECT_CONTEXT,
-      "TersePrompt",
-    );
-    setContextState(nextCtxState);
+    const nextCtxState =
+      scenario.mode === "coding"
+        ? attachDemoContextIfEmpty(contextState, DEMO_PROJECT_CONTEXT, "TersePrompt")
+        : contextState;
+    if (scenario.mode === "coding") {
+      setContextState(nextCtxState);
+    }
     void handleAnalyze(scenario.rawPrompt, nextCtxState);
   }
 
@@ -608,6 +666,9 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
       <HeaderBar
         settings={settings}
         theme={theme}
+        promptMode={promptMode}
+        modeDisabled={isBusy}
+        onChangePromptMode={handleChangePromptMode}
         isDesktop={platform.isDesktop}
         alwaysOnTop={alwaysOnTop}
         onToggleAlwaysOnTop={() => void handleToggleAlwaysOnTop()}
@@ -647,7 +708,7 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
             </div>
 
             <div className="flex items-center gap-0.5 overflow-x-auto">
-              {DEMO_SCENARIOS.map((scenario) => {
+              {activeModeScenarios.map((scenario) => {
                 const active = rawPrompt.trim() === scenario.rawPrompt;
                 return (
                   <button
@@ -681,42 +742,48 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
                   void handleAnalyze();
                 }
               }}
-              placeholder="描述要新增的功能、修复的 Bug 或重构目标，例如：&#10;• 给登录接口加上限流并补单测&#10;• 优化目录扫描器在权限不足与符号链接下的容错&#10;• 给 CLI 增加将输出复制到剪贴板的 --copy 开关"
+              placeholder={
+                promptMode === "general"
+                  ? "描述你想让 AI 帮你做什么，例如：\n• 安全清理 C 盘空间，避免误删系统或常用软件数据\n• 把零散会议与工作笔记整理成发给主管的简明周报\n• 规划一次 3 天 2 晚的杭州轻松旅行行程"
+                  : "描述要新增的功能、修复的 Bug 或重构目标，例如：\n• 给登录接口加上限流并补单测\n• 优化目录扫描器在权限不足与符号链接下的容错\n• 给 CLI 增加将输出复制到剪贴板的 --copy 开关"
+              }
               className="tp-bare-input tp-scroll h-full w-full flex-1 resize-none border-0 bg-transparent px-3.5 py-4 text-[13.5px] leading-[1.7] min-[1100px]:px-5 min-[1100px]:text-[14px]"
               style={{ color: "var(--text-primary)" }}
             />
           </div>
 
-          {/* Compact collapsible context attachment (40px collapsed, with enable/disable toggle) */}
-          <ContextPanel
-            platform={platform}
-            contextState={contextState}
-            boundWorkspacePath={boundWorkspacePath}
-            recentWorkspaces={recentWorkspaces}
-            onAttachContext={(ctx, src, label, nativePath) => {
-              setContextState(attachUserContext(ctx, src, label));
-              setBoundWorkspacePath(nativePath ?? null);
-              if (nativePath) {
-                setRecentWorkspaces(
-                  platform.rememberWorkspace(nativePath, label ?? ctx.rootName),
-                );
-              }
-            }}
-            onRemoveRecentWorkspace={(pathToRemove) => {
-              setRecentWorkspaces(platform.removeRecentWorkspace(pathToRemove));
-              if (
-                boundWorkspacePath &&
-                boundWorkspacePath.toLowerCase() === pathToRemove.toLowerCase()
-              ) {
+          {/* Compact collapsible context attachment (coding mode only) */}
+          {showContextSection && (
+            <ContextPanel
+              platform={platform}
+              contextState={contextState}
+              boundWorkspacePath={boundWorkspacePath}
+              recentWorkspaces={recentWorkspaces}
+              onAttachContext={(ctx, src, label, nativePath) => {
+                setContextState(attachUserContext(ctx, src, label));
+                setBoundWorkspacePath(nativePath ?? null);
+                if (nativePath) {
+                  setRecentWorkspaces(
+                    platform.rememberWorkspace(nativePath, label ?? ctx.rootName),
+                  );
+                }
+              }}
+              onRemoveRecentWorkspace={(pathToRemove) => {
+                setRecentWorkspaces(platform.removeRecentWorkspace(pathToRemove));
+                if (
+                  boundWorkspacePath &&
+                  boundWorkspacePath.toLowerCase() === pathToRemove.toLowerCase()
+                ) {
+                  setBoundWorkspacePath(null);
+                }
+              }}
+              onToggleEnabled={() => setContextState((prev) => toggleContextEnabled(prev))}
+              onClearContext={() => {
+                setContextState(EMPTY_CONTEXT_STATE);
                 setBoundWorkspacePath(null);
-              }
-            }}
-            onToggleEnabled={() => setContextState((prev) => toggleContextEnabled(prev))}
-            onClearContext={() => {
-              setContextState(EMPTY_CONTEXT_STATE);
-              setBoundWorkspacePath(null);
-            }}
-          />
+              }}
+            />
+          )}
 
           {/* Pinned bottom action bar */}
           <div
@@ -789,7 +856,11 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
               {[
                 { step: 1, label: "1. 输入需求", short: "1. 需求" },
                 { step: 2, label: "2. 边界澄清", short: "2. 澄清" },
-                { step: 3, label: "3. XML 指令", short: "3. XML" },
+                {
+                  step: 3,
+                  label: promptMode === "general" ? "3. 最终指令" : "3. XML 指令",
+                  short: promptMode === "general" ? "3. 指令" : "3. XML",
+                },
               ].map((item) => {
                 const active = stageStep === item.step;
                 const done = stageStep > item.step;
@@ -867,46 +938,48 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
                     </span>
                   )}
 
-                  <div
-                    className="inline-flex rounded-md border p-0.5"
-                    style={{
-                      background: "var(--bg-canvas)",
-                      borderColor: "var(--border)",
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setOutputView("structured")}
-                      className="rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer"
+                  {showXmlToggle && (
+                    <div
+                      className="inline-flex rounded-md border p-0.5"
                       style={{
-                        background:
-                          outputView === "structured"
-                            ? "var(--bg-active)"
-                            : "transparent",
-                        color:
-                          outputView === "structured"
-                            ? "var(--text-primary)"
-                            : "var(--text-muted)",
+                        background: "var(--bg-canvas)",
+                        borderColor: "var(--border)",
                       }}
                     >
-                      结构化
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setOutputView("xml")}
-                      className="rounded px-2 py-0.5 font-mono text-[11px] font-medium cursor-pointer"
-                      style={{
-                        background:
-                          outputView === "xml" ? "var(--bg-active)" : "transparent",
-                        color:
-                          outputView === "xml"
-                            ? "var(--text-primary)"
-                            : "var(--text-muted)",
-                      }}
-                    >
-                      XML
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => setOutputView("structured")}
+                        className="rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer"
+                        style={{
+                          background:
+                            outputView === "structured"
+                              ? "var(--bg-active)"
+                              : "transparent",
+                          color:
+                            outputView === "structured"
+                              ? "var(--text-primary)"
+                              : "var(--text-muted)",
+                        }}
+                      >
+                        结构化
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOutputView("xml")}
+                        className="rounded px-2 py-0.5 font-mono text-[11px] font-medium cursor-pointer"
+                        style={{
+                          background:
+                            outputView === "xml" ? "var(--bg-active)" : "transparent",
+                          color:
+                            outputView === "xml"
+                              ? "var(--text-primary)"
+                              : "var(--text-muted)",
+                        }}
+                      >
+                        XML
+                      </button>
+                    </div>
+                  )}
 
                   <button
                     type="button"
@@ -975,13 +1048,17 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
             {phase === "idle" && !analysis && !refineResult && (
               <div className="mx-auto max-w-[560px] py-6 min-[1100px]:py-12">
                 <h2 className="m-0 text-[15px] font-semibold tracking-[-0.01em]">
-                  先澄清工程边界，再输出可执行指令
+                  {promptMode === "general"
+                    ? "先厘清核心意图，再输出清晰指令"
+                    : "先澄清工程边界，再输出可执行指令"}
                 </h2>
                 <p
                   className="mt-2 text-xs leading-[1.7]"
                   style={{ color: "var(--text-secondary)" }}
                 >
-                  专为 Coding Agent 设计：在左侧描述编程任务并可选附着本地代码库结构。模糊度达到阈值（&ge; 0.55）时生成最多 3 个带推荐项的澄清问题；明确指令自动跳过反问，直接编译为无废话、无占位符的结构化 XML。
+                  {promptMode === "general"
+                    ? "适用于写作、调研、日常电脑操作与通用 AI 助手提问：在左侧用大白话描述想法，模糊时生成最多 3 个日常边界选择题，最终整理为干净、无角色扮演废话、可直接发送的自然语言指令。"
+                    : "专为 Coding Agent 设计：在左侧描述编程任务并可选附着本地代码库结构。模糊度达到阈值（≥ 0.55）时生成最多 3 个带推荐项的澄清问题；明确指令自动跳过反问，直接编译为无废话、无占位符的结构化 XML。"}
                 </p>
 
                 <div
@@ -996,7 +1073,7 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
                   </div>
 
                   <div className="divide-y" style={{ borderColor: "var(--border)" }}>
-                    {DEMO_SCENARIOS.map((scenario) => (
+                    {activeModeScenarios.map((scenario) => (
                       <button
                         key={scenario.id}
                         type="button"
@@ -1034,8 +1111,10 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
                 <div className="flex items-center justify-between text-xs">
                   <span style={{ color: "var(--text-secondary)" }}>
                     {phase === "analyzing"
-                      ? "正在分析意图与工程边界..."
-                      : "正在编译极简 XML 工程指令..."}
+                      ? "正在分析意图与关键边界..."
+                      : promptMode === "general"
+                        ? "正在整理自然语言指令..."
+                        : "正在编译极简 XML 工程指令..."}
                   </span>
                   <span
                     className="font-mono text-[11px]"
@@ -1086,7 +1165,11 @@ export function App({ platform = defaultPlatformAdapter }: AppProps) {
 
             {/* Stage 2 Refined Output View */}
             {refineResult && phase === "done" && (
-              <OutputPanel result={refineResult} viewMode={outputView} />
+              <OutputPanel
+                result={refineResult}
+                viewMode={outputView}
+                mode={promptMode}
+              />
             )}
           </div>
 

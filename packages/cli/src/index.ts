@@ -10,11 +10,13 @@ import {
   estimateTokens,
   findRelevantFiles,
   formatProjectContextForPrompt,
+  GENERAL_MODE_CONTEXT_SUMMARY,
   refinePrompt,
   scanProject,
   type ClarificationAnswers,
   type ClarificationQuestion,
   type ProjectContext,
+  type PromptMode,
   type ScanOptions,
 } from "@terseprompt/core";
 import { CLI_HELP_TEXT, parseCliArgs, type CliOptions } from "./args.js";
@@ -24,14 +26,38 @@ const CLI_VERSION = "0.1.0";
 const CLI_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT_GUESS = path.resolve(CLI_DIR, "..", "..", "..");
 
-function buildDryRunPayload(rawPrompt: string, ctx: ProjectContext) {
+function buildDryRunPayload(
+  rawPrompt: string,
+  ctx: ProjectContext | null,
+  promptMode: PromptMode,
+) {
+  const stage1Messages = buildAnalyzeMessages(rawPrompt, ctx, 3, promptMode);
+  const stage1PayloadText = stage1Messages.map((m) => m.content).join("\n\n");
+
+  if (promptMode === "general" || !ctx) {
+    return {
+      mode: "dry-run" as const,
+      promptMode,
+      rawPrompt,
+      contextSummary: GENERAL_MODE_CONTEXT_SUMMARY,
+      workspace: null,
+      techStack: null,
+      candidateFiles: [] as string[],
+      contextSnapshot: "",
+      estimatedTokens: {
+        rawInput: estimateTokens(rawPrompt),
+        projectContext: 0,
+        stage1RequestTotal: estimateTokens(stage1PayloadText),
+      },
+    };
+  }
+
   const contextSnapshot = formatProjectContextForPrompt(ctx);
   const candidateFiles = findRelevantFiles(rawPrompt, ctx.files, 8);
-  const stage1Messages = buildAnalyzeMessages(rawPrompt, ctx);
-  const stage1PayloadText = stage1Messages.map((m) => m.content).join("\n\n");
 
   return {
     mode: "dry-run" as const,
+    promptMode,
     rawPrompt,
     contextSummary: buildContextSummary(ctx),
     workspace: {
@@ -54,26 +80,36 @@ function buildDryRunPayload(rawPrompt: string, ctx: ProjectContext) {
 }
 
 function renderDryRunHuman(payload: ReturnType<typeof buildDryRunPayload>): string {
-  const ex = payload.workspace.excludedSummary;
   const lines: string[] = [
-    "=== TersePrompt Dry Run (No LLM Call) ===",
+    `=== TersePrompt Dry Run (No LLM Call | mode=${payload.promptMode}) ===`,
     `Summary:  ${payload.contextSummary}`,
-    `Excluded: sensitive=${ex.excludedSensitive}, gitignore=${ex.ignoredByGitignore}, default=${ex.excludedByDefault}`,
-    `Tokens:   raw_input=~${payload.estimatedTokens.rawInput}, project_context=~${payload.estimatedTokens.projectContext}, stage1_total=~${payload.estimatedTokens.stage1RequestTotal}`,
   ];
+
+  if (payload.workspace) {
+    const ex = payload.workspace.excludedSummary;
+    lines.push(
+      `Excluded: sensitive=${ex.excludedSensitive}, gitignore=${ex.ignoredByGitignore}, default=${ex.excludedByDefault}`,
+    );
+  }
+
+  lines.push(
+    `Tokens:   raw_input=~${payload.estimatedTokens.rawInput}, project_context=~${payload.estimatedTokens.projectContext}, stage1_total=~${payload.estimatedTokens.stage1RequestTotal}`,
+  );
 
   if (payload.candidateFiles.length > 0) {
     lines.push(`Relevant: ${payload.candidateFiles.join(", ")}`);
   }
 
-  lines.push(
-    "",
-    "--- Context Snapshot Sent to Model ---",
-    payload.contextSnapshot,
-    "--------------------------------------",
-    "",
-    `Raw Request: ${payload.rawPrompt}`,
-  );
+  if (payload.contextSnapshot) {
+    lines.push(
+      "",
+      "--- Context Snapshot Sent to Model ---",
+      payload.contextSnapshot,
+      "--------------------------------------",
+    );
+  }
+
+  lines.push("", `Raw Request: ${payload.rawPrompt}`);
 
   return lines.join("\n");
 }
@@ -164,14 +200,16 @@ async function run(options: CliOptions): Promise<void> {
     return;
   }
 
-  const scanOptions: ScanOptions = {};
-  if (options.maxDepth !== undefined) scanOptions.maxDepth = options.maxDepth;
-  if (options.maxFiles !== undefined) scanOptions.maxFiles = options.maxFiles;
-
-  const projectContext = await scanProject(options.cwd, scanOptions);
+  let projectContext: ProjectContext | null = null;
+  if (options.mode === "coding") {
+    const scanOptions: ScanOptions = {};
+    if (options.maxDepth !== undefined) scanOptions.maxDepth = options.maxDepth;
+    if (options.maxFiles !== undefined) scanOptions.maxFiles = options.maxFiles;
+    projectContext = await scanProject(options.cwd, scanOptions);
+  }
 
   if (options.dryRun) {
-    const payload = buildDryRunPayload(options.rawPrompt, projectContext);
+    const payload = buildDryRunPayload(options.rawPrompt, projectContext, options.mode);
     if (options.json) {
       stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
     } else {
@@ -181,7 +219,10 @@ async function run(options: CliOptions): Promise<void> {
   }
 
   if (!options.json) {
-    stderr.write(`[TersePrompt] ${buildContextSummary(projectContext)}\n`);
+    const summary = projectContext
+      ? buildContextSummary(projectContext)
+      : GENERAL_MODE_CONTEXT_SUMMARY;
+    stderr.write(`[TersePrompt] (${options.mode}) ${summary}\n`);
   }
 
   let clarifications: ClarificationAnswers | undefined;
@@ -191,7 +232,12 @@ async function run(options: CliOptions): Promise<void> {
     if (!options.json) {
       stderr.write("[TersePrompt] Stage 1: Analyzing ambiguity...\n");
     }
-    analysisResult = await analyzePrompt(options.rawPrompt, projectContext);
+    analysisResult = await analyzePrompt(
+      options.rawPrompt,
+      projectContext,
+      undefined,
+      options.mode,
+    );
 
     if (analysisResult.needsClarification && analysisResult.questions.length > 0) {
       if (!options.json) {
@@ -207,14 +253,25 @@ async function run(options: CliOptions): Promise<void> {
   }
 
   if (!options.json) {
-    stderr.write("[TersePrompt] Stage 2: Refining engineering prompt...\n");
+    stderr.write(
+      options.mode === "general"
+        ? "[TersePrompt] Stage 2: Refining natural-language prompt...\n"
+        : "[TersePrompt] Stage 2: Refining engineering prompt...\n",
+    );
   }
-  const refined = await refinePrompt(options.rawPrompt, projectContext, clarifications);
+  const refined = await refinePrompt(
+    options.rawPrompt,
+    projectContext,
+    clarifications,
+    undefined,
+    options.mode,
+  );
 
   if (options.json) {
     stdout.write(
       `${JSON.stringify(
         {
+          mode: options.mode,
           analysis: analysisResult ?? null,
           clarifications: clarifications ?? null,
           result: refined,

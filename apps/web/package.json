@@ -2,7 +2,20 @@
   "name": "@terseprompt/web",
   "version": "0.1.0",
   "private": true,
-  "description": "Pure static browser workbench for TersePrompt, designed for direct reuse in Tauri desktop shell.",
+  "description": "Pure static browser workbench and Tauri Spotlight / floating orb UI for TersePrompt.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/3490421788-droid/TersePrompt.git",
+    "directory": "apps/web"
+  },
+  "keywords": [
+    "react",
+    "vite",
+    "tailwindcss",
+    "prompt-workbench",
+    "terseprompt"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite",

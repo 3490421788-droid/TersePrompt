@@ -4,6 +4,7 @@ import type {
   LLMJsonSchemaSpec,
   LLMMessage,
   ProjectContext,
+  PromptMode,
 } from "../types.js";
 import { formatProjectContextForPrompt } from "../context/formatter.js";
 import { findRelevantFiles } from "./heuristics.js";
@@ -78,6 +79,68 @@ export const ANALYZE_JSON_SCHEMA: LLMJsonSchemaSpec = {
   },
 };
 
+export const GENERAL_ANALYZE_JSON_SCHEMA: LLMJsonSchemaSpec = {
+  name: "terseprompt_analyze_general_intent",
+  description: "Ambiguity analysis and up to 3 practical clarification questions for a general everyday AI request.",
+  strict: true,
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    required: [
+      "needsClarification",
+      "ambiguityScore",
+      "reasoning",
+      "detectedIntent",
+      "suggestedTargetFiles",
+      "questions",
+    ],
+    properties: {
+      needsClarification: { type: "boolean" },
+      ambiguityScore: { type: "number", minimum: 0, maximum: 1 },
+      reasoning: { type: "string" },
+      detectedIntent: { type: "string" },
+      suggestedTargetFiles: {
+        type: "array",
+        items: { type: "string" },
+      },
+      questions: {
+        type: "array",
+        maxItems: 3,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "dimension", "question", "options", "defaultOption"],
+          properties: {
+            id: { type: "string" },
+            dimension: {
+              type: "string",
+              enum: ["goal", "audience", "format", "safety", "tone", "other"],
+            },
+            question: { type: "string" },
+            options: {
+              type: "array",
+              minItems: 2,
+              maxItems: 3,
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["id", "label", "recommended"],
+                properties: {
+                  id: { type: "string" },
+                  label: { type: "string" },
+                  description: { type: "string" },
+                  recommended: { type: "boolean" },
+                },
+              },
+            },
+            defaultOption: { type: "string" },
+          },
+        },
+      },
+    },
+  },
+};
+
 export function buildAnalyzeSystemPrompt(maxQuestions = 3): string {
   return [
     "You are TersePrompt Stage-1 Analyzer. Decide whether a user's coding request has genuine high-impact ambiguity before a Coding Agent edits code.",
@@ -109,21 +172,66 @@ export function buildAnalyzeSystemPrompt(maxQuestions = 3): string {
   ].join("\n");
 }
 
+export function buildGeneralAnalyzeSystemPrompt(maxQuestions = 3): string {
+  return [
+    "You are TersePrompt Stage-1 General Analyzer. Decide whether a user's everyday request (writing, research, system maintenance, travel/life planning, document summarization, or general AI Q&A) has genuine high-impact ambiguity that would materially change the answer.",
+    "",
+    "STRICT CLARIFICATION POLICY:",
+    "1. NEVER ask trivial, pedantic, or obvious questions when the user's request is already specific enough to produce a great answer directly.",
+    "2. ONLY set `needsClarification: true` when key practical boundaries genuinely affect the result, such as:",
+    "   - specific goal or priority (what matters most or how far to go),",
+    "   - target audience, device/OS environment, or usage scenario,",
+    "   - desired output format or length (checklist, step-by-step guide, summary, table),",
+    "   - safety or hard red lines (avoiding risky/irreversible actions, preserving personal data, requiring confirmation before deletion),",
+    "   - tone or style (formal, concise, casual, persuasive).",
+    "3. Calibrate `ambiguityScore` strictly on [0, 1]:",
+    "   - 0.00–0.35: Clear & directly actionable (goal + key constraints/format already given). MUST set `needsClarification: false`, `questions: []`.",
+    "   - 0.36–0.54: Minor preferences easily handled with sensible defaults. MUST set `needsClarification: false`, `questions: []`.",
+    "   - 0.55–1.00: Real boundary ambiguity where the user's choice significantly changes the output or safety. Set `needsClarification: true` with 1 to " +
+      `${maxQuestions} short, plain-language questions.`,
+    "4. Each question MUST use one of these EXACT `dimension` enum values (pick the most specific match; use `other` ONLY if none apply):",
+    "   - `goal`: specific goal, scope, or priority",
+    "   - `audience`: target reader, usage scenario, or device/environment",
+    "   - `format`: output structure, length, or deliverable form",
+    "   - `safety`: risk boundaries, irreversible action limits, privacy/data protection",
+    "   - `tone`: voice, style, or formality",
+    "   - `other`: fallback only",
+    "5. Every question MUST be written in plain everyday language (avoid developer jargon), with 2–3 concrete options (IDs 'A', 'B', ('C')) and EXACTLY ONE recommended default (`recommended: true`, matching `defaultOption`).",
+    "6. Always return `suggestedTargetFiles: []`. NEVER mention code repositories, source files, or programming frameworks unless the user explicitly asked about them.",
+    "7. Match the user's language (Chinese input -> Chinese reasoning/questions/options; English input -> English). Output strictly valid JSON with no markdown fences or extra prose.",
+  ].join("\n");
+}
+
 export function buildAnalyzeMessages(
   rawInput: string,
-  projectContext: ProjectContext,
+  projectContext?: ProjectContext | null,
   maxQuestions = 3,
+  mode: PromptMode = "coding",
 ): LLMMessage[] {
-  const formattedContext = formatProjectContextForPrompt(projectContext);
-  const candidateFiles = findRelevantFiles(rawInput, projectContext.files, 8);
+  if (mode === "general") {
+    const userContent = [
+      `<raw_request>\n${rawInput}\n</raw_request>`,
+      "",
+      'Return strict JSON with keys: needsClarification (boolean; false whenever ambiguityScore < 0.55), ambiguityScore (0..1), reasoning, detectedIntent, suggestedTargetFiles (must be []), questions (0..3 items; each with id, dimension MUST be one of "goal"|"audience"|"format"|"safety"|"tone"|"other", question, options[2..3] with {id,label,recommended}, defaultOption).',
+    ].join("\n");
+
+    return [
+      { role: "system", content: buildGeneralAnalyzeSystemPrompt(maxQuestions) },
+      { role: "user", content: userContent },
+    ];
+  }
+
+  const formattedContext = projectContext ? formatProjectContextForPrompt(projectContext) : "";
+  const candidateFiles = projectContext
+    ? findRelevantFiles(rawInput, projectContext.files, 8)
+    : [];
   const hintBlock =
     candidateFiles.length > 0
       ? `\n<candidate_files_hint>\n${candidateFiles.join("\n")}\n</candidate_files_hint>`
       : "";
 
   const userContent = [
-    formattedContext + hintBlock,
-    "",
+    ...(formattedContext ? [formattedContext + hintBlock, ""] : []),
     `<raw_request>\n${rawInput}\n</raw_request>`,
     "",
     'Return strict JSON with keys: needsClarification (boolean; false whenever ambiguityScore < 0.55), ambiguityScore (0..1), reasoning, detectedIntent, suggestedTargetFiles, questions (0..3 items; each with id, dimension MUST be one of "scope"|"compatibility"|"error_handling"|"tech_choice"|"acceptance"|"security"|"other", question, options[2..3] with {id,label,recommended}, defaultOption).',
@@ -153,24 +261,60 @@ export const REFINE_SYSTEM_PROMPT = [
   "8. Match the user's language (Chinese input -> Chinese prose; English input -> English prose) while keeping exact file paths, package names, identifiers, and CLI commands.",
 ].join("\n");
 
+export const GENERAL_REFINE_SYSTEM_PROMPT = [
+  "You are TersePrompt Stage-2 General Refiner. Turn the user's raw request and optional `<clarifications>` into a crisp, clear, directly pasteable natural-language prompt for any general AI assistant.",
+  "",
+  "HARD ANTI-FLUFF & NATURAL-LANGUAGE RULES:",
+  "1. NEVER output XML tags (`<task>`, `<target_files>`, `<constraints>`, `<acceptance_criteria>`, etc.). Write clean, everyday, easy-to-read compact Markdown / bullet points.",
+  "2. Structure cleanly using ONLY the sections that genuinely help (typically 2–3 short blocks, e.g. `**目标**`, `**要求与边界**`, `**输出格式**` — omit any section that would be redundant or empty).",
+  "3. NEVER write persona/roleplay fluff ('你是一位拥有20年经验的资深专家', '请扮演...', 'You are a world-class expert...', 'Act as...').",
+  "4. NEVER leave unfilled bracket placeholders ('[请在此填写...]', '[TODO]', '[YOUR_...]').",
+  "5. NEVER add conversational preamble or sign-off ('好的，以下是...', 'Here is...', '希望这对你有帮助'). Output ONLY the refined prompt itself.",
+  "6. NEVER fabricate code files, repository paths, or developer test commands.",
+  "7. STRICT TOKEN BUDGET: Keep the entire output compact and high-signal within ~120–240 tokens. Every bullet should carry a concrete goal, constraint, safety boundary, or format requirement.",
+  "8. Match the user's language (Chinese input -> natural Chinese; English input -> natural English).",
+].join("\n");
+
 export function buildRefineMessages(
   rawInput: string,
-  projectContext: ProjectContext,
+  projectContext?: ProjectContext | null,
   answers?: ClarificationAnswers,
+  mode: PromptMode = "coding",
 ): LLMMessage[] {
-  const formattedContext = formatProjectContextForPrompt(projectContext);
-  const candidateFiles = findRelevantFiles(rawInput, projectContext.files, 8);
-  const parts: string[] = [formattedContext];
-
-  if (candidateFiles.length > 0) {
-    parts.push(`<candidate_files_hint>\n${candidateFiles.join("\n")}\n</candidate_files_hint>`);
-  }
-
-  parts.push(`<raw_request>\n${rawInput}\n</raw_request>`);
-
   const answerEntries = answers
     ? Object.entries(answers).filter(([, v]) => typeof v === "string" && v.trim().length > 0)
     : [];
+
+  if (mode === "general") {
+    const parts: string[] = [`<raw_request>\n${rawInput}\n</raw_request>`];
+
+    if (answerEntries.length > 0) {
+      const renderedAnswers = answerEntries
+        .map(([k, v]) => `- ${k}: ${v.trim()}`)
+        .join("\n");
+      parts.push(`<clarifications>\n${renderedAnswers}\n</clarifications>`);
+    }
+
+    parts.push(
+      "Output ONLY the clean, compact natural-language Markdown prompt (120–240 tokens) with ZERO XML tags, ZERO roleplay fluff, ZERO bracket placeholders, and ZERO conversational preamble or sign-off.",
+    );
+
+    return [
+      { role: "system", content: GENERAL_REFINE_SYSTEM_PROMPT },
+      { role: "user", content: parts.join("\n\n") },
+    ];
+  }
+
+  const parts: string[] = [];
+  if (projectContext) {
+    parts.push(formatProjectContextForPrompt(projectContext));
+    const candidateFiles = findRelevantFiles(rawInput, projectContext.files, 8);
+    if (candidateFiles.length > 0) {
+      parts.push(`<candidate_files_hint>\n${candidateFiles.join("\n")}\n</candidate_files_hint>`);
+    }
+  }
+
+  parts.push(`<raw_request>\n${rawInput}\n</raw_request>`);
 
   if (answerEntries.length > 0) {
     const renderedAnswers = answerEntries
@@ -193,8 +337,14 @@ export function buildAntiFluffRetryMessages(
   previousMessages: LLMMessage[],
   badOutput: string,
   violations: AntiFluffViolation[],
+  mode: PromptMode = "coding",
 ): LLMMessage[] {
   const violationList = violations.map((v) => `- [${v.code}] ${v.message}`).join("\n");
+  const rewriteInstruction =
+    mode === "general"
+      ? "Rewrite the output immediately fixing ALL violations. Output ONLY a clean, concise natural-language Markdown prompt (120–240 tokens) with ZERO XML tags, ZERO persona fluff, ZERO placeholders, and ZERO preamble/sign-off."
+      : "Rewrite the output immediately fixing ALL violations. Output ONLY valid, concise <task>, <target_files>, <constraints>, and <acceptance_criteria> XML blocks with zero persona fluff, zero placeholders, and zero prose outside XML tags.";
+
   return [
     ...previousMessages,
     { role: "assistant", content: badOutput },
@@ -204,7 +354,7 @@ export function buildAntiFluffRetryMessages(
         "Your previous output violated TersePrompt Anti-Fluff validation:",
         violationList,
         "",
-        "Rewrite the output immediately fixing ALL violations. Output ONLY valid, concise <task>, <target_files>, <constraints>, and <acceptance_criteria> XML blocks with zero persona fluff, zero placeholders, and zero prose outside XML tags.",
+        rewriteInstruction,
       ].join("\n"),
     },
   ];

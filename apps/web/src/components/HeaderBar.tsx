@@ -1,9 +1,15 @@
-import { Moon, Pin, PinOff, Settings2, Sun, Terminal } from "lucide-react";
+import { Moon, Pin, PinOff, Settings2, Sun } from "lucide-react";
+import type { PromptMode } from "@terseprompt/core/browser";
 import { isProviderReady, type ProviderSettings, type ThemeMode } from "../platform/adapter";
+import { BrandMark } from "./BrandMark";
+import { ModeSegmentedControl } from "./ModeSegmentedControl";
 
 interface HeaderBarProps {
   settings: ProviderSettings;
   theme: ThemeMode;
+  promptMode: PromptMode;
+  modeDisabled?: boolean;
+  onChangePromptMode: (mode: PromptMode) => void;
   isDesktop?: boolean;
   alwaysOnTop?: boolean;
   onToggleAlwaysOnTop?: () => void;
@@ -14,6 +20,9 @@ interface HeaderBarProps {
 export function HeaderBar({
   settings,
   theme,
+  promptMode,
+  modeDisabled = false,
+  onChangePromptMode,
   isDesktop = false,
   alwaysOnTop = true,
   onToggleAlwaysOnTop,
@@ -24,24 +33,28 @@ export function HeaderBar({
 
   return (
     <header
-      className="flex h-12 shrink-0 items-center justify-between border-b px-4 sm:px-5"
+      className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4 sm:px-5"
       style={{
         background: "var(--bg-canvas)",
         borderColor: "var(--border)",
       }}
     >
-      <div className="flex items-center gap-2 min-w-0">
-        <Terminal
-          className="h-4 w-4 shrink-0"
-          style={{ color: "var(--text-primary)" }}
-          strokeWidth={2}
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <BrandMark className="h-[18px] w-[18px] shrink-0" />
+          <span className="text-[14px] font-semibold tracking-[-0.015em]">
+            TersePrompt
+          </span>
+        </div>
+
+        <ModeSegmentedControl
+          value={promptMode}
+          onChange={onChangePromptMode}
+          disabled={modeDisabled}
         />
-        <span className="text-[14px] font-semibold tracking-[-0.015em]">
-          TersePrompt
-        </span>
       </div>
 
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 shrink-0">
         <button
           type="button"
           onClick={onOpenSettings}

@@ -1,9 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   buildContextSummary,
+  GENERAL_MODE_CONTEXT_SUMMARY,
   TersePromptEngine,
   type AnalyzeResult,
   type LLMProvider,
+  type PromptMode,
   type RefineResult,
   type ScanOptions,
 } from "@terseprompt/core";
@@ -18,8 +20,10 @@ export interface CreateServerOptions {
 function formatAnalyzeToolOutput(
   result: AnalyzeResult,
   contextSummary: string,
+  mode: PromptMode,
 ): string {
   const payload = {
+    mode,
     needsClarification: result.needsClarification,
     ambiguityScore: result.ambiguityScore,
     detectedIntent: result.detectedIntent,
@@ -79,17 +83,23 @@ export function createTersePromptMcpServer(
     {
       title: "Analyze Intent & Ambiguity",
       description:
-        "Inspect a raw user coding request against the local workspace context, assess ambiguity, and return up to 3 concise clarification questions with options and recommended defaults (or confirm that the request is ready for direct refinement).",
+        "Inspect a raw user request (in coding mode against the local workspace, or in general mode for everyday AI tasks), assess ambiguity, and return up to 3 concise clarification questions with options and recommended defaults.",
       inputSchema: {
         rawPrompt: z
           .string()
           .min(1)
-          .describe("The user's raw or colloquial coding request."),
+          .describe("The user's raw or colloquial request."),
+        mode: z
+          .enum(["coding", "general"])
+          .optional()
+          .describe(
+            'Refinement mode: "coding" (default, uses workspace context) or "general" (ignores workspace context for everyday AI tasks).',
+          ),
         workspacePath: z
           .string()
           .optional()
           .describe(
-            "Target project root directory path. Defaults to the current working directory.",
+            "Target project root directory path (used in coding mode; ignored in general mode). Defaults to the current working directory.",
           ),
         maxDepth: z
           .number()
@@ -109,16 +119,28 @@ export function createTersePromptMcpServer(
     },
     async (args) => {
       try {
-        const workspace = args.workspacePath?.trim() || process.cwd();
-        const projectContext = await cache.getOrScan(workspace, buildScanOptions(args));
-        const analysis = await getEngine().analyzePrompt(args.rawPrompt, projectContext);
-        const contextSummary = buildContextSummary(projectContext);
+        const mode: PromptMode = args.mode ?? "coding";
+        const projectContext =
+          mode === "general"
+            ? null
+            : await cache.getOrScan(
+                args.workspacePath?.trim() || process.cwd(),
+                buildScanOptions(args),
+              );
+        const analysis = await getEngine().analyzePrompt(
+          args.rawPrompt,
+          projectContext,
+          mode,
+        );
+        const contextSummary = projectContext
+          ? buildContextSummary(projectContext)
+          : GENERAL_MODE_CONTEXT_SUMMARY;
 
         return {
           content: [
             {
               type: "text" as const,
-              text: formatAnalyzeToolOutput(analysis, contextSummary),
+              text: formatAnalyzeToolOutput(analysis, contextSummary, mode),
             },
           ],
         };
@@ -142,17 +164,23 @@ export function createTersePromptMcpServer(
     {
       title: "Refine Prompt",
       description:
-        "Compile the user's raw request, scanned workspace context, and optional clarification answers into a terse, structured XML engineering prompt (<task>, <target_files>, <constraints>, <acceptance_criteria>) ready for a Coding Agent.",
+        "Compile the user's raw request and optional clarification answers into either a terse structured XML engineering prompt (coding mode) or a clean compact natural-language Markdown prompt (general mode).",
       inputSchema: {
         rawPrompt: z
           .string()
           .min(1)
-          .describe("The user's original coding request."),
+          .describe("The user's original request."),
+        mode: z
+          .enum(["coding", "general"])
+          .optional()
+          .describe(
+            'Refinement mode: "coding" (default, outputs XML with workspace context) or "general" (ignores workspace context and outputs clean natural Markdown).',
+          ),
         workspacePath: z
           .string()
           .optional()
           .describe(
-            "Target project root directory path. Defaults to the current working directory.",
+            "Target project root directory path (used in coding mode; ignored in general mode). Defaults to the current working directory.",
           ),
         clarifications: z
           .record(z.string(), z.string())
@@ -178,12 +206,19 @@ export function createTersePromptMcpServer(
     },
     async (args) => {
       try {
-        const workspace = args.workspacePath?.trim() || process.cwd();
-        const projectContext = await cache.getOrScan(workspace, buildScanOptions(args));
+        const mode: PromptMode = args.mode ?? "coding";
+        const projectContext =
+          mode === "general"
+            ? null
+            : await cache.getOrScan(
+                args.workspacePath?.trim() || process.cwd(),
+                buildScanOptions(args),
+              );
         const refined = await getEngine().refinePrompt(
           args.rawPrompt,
           projectContext,
           args.clarifications,
+          mode,
         );
 
         return {

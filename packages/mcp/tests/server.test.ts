@@ -121,4 +121,99 @@ describe("@terseprompt/mcp server tools", () => {
       await server.close();
     }
   });
+
+  it("passes mode='general' cleanly without injecting workspace context or XML tags", async () => {
+    const observedUserContents: string[] = [];
+    const generalProvider: LLMProvider = {
+      async complete(req) {
+        const system = req.messages[0]?.content ?? "";
+        const user = req.messages[1]?.content ?? "";
+        observedUserContents.push(user);
+        if (system.includes("Stage-1 General Analyzer")) {
+          return {
+            content: JSON.stringify({
+              needsClarification: true,
+              ambiguityScore: 0.72,
+              reasoning: "需要明确安全边界与输出形式。",
+              detectedIntent: "安全清理 C 盘空间",
+              suggestedTargetFiles: [],
+              questions: [
+                {
+                  id: "q1",
+                  dimension: "safety",
+                  question: "哪些文件不能碰？",
+                  options: [
+                    { id: "A", label: "个人文档与聊天记录一律不碰", recommended: true },
+                    { id: "B", label: "仅清理系统临时文件", recommended: false },
+                  ],
+                  defaultOption: "A",
+                },
+              ],
+            }),
+          };
+        }
+        return {
+          content:
+            "**目标**\n安全释放 Windows C 盘可用空间。\n\n**要求与边界**\n- 个人文档与聊天记录一律不碰，禁止修改注册表。\n\n**输出格式**\n- 按风险从低到高分步列出安全清理步骤。",
+        };
+      },
+      async completeJson<T>(req) {
+        const res = await this.complete(req);
+        return parseJsonResponse<T>(res.content, req.validate);
+      },
+    };
+
+    const server = createTersePromptMcpServer({ provider: generalProvider });
+    const client = new Client({ name: "vitest-mcp-general-client", version: "0.1.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      server.connect(serverTransport),
+      client.connect(clientTransport),
+    ]);
+
+    try {
+      const analyzeRes = await client.callTool({
+        name: "analyze_intent",
+        arguments: {
+          rawPrompt: "我想清理一下C盘，但是不想做高危操作",
+          mode: "general",
+          workspacePath: repoRoot,
+        },
+      });
+      expect(analyzeRes.isError).toBeFalsy();
+      const analyzeText =
+        (analyzeRes.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
+      const analyzeJson = JSON.parse(analyzeText) as {
+        mode: string;
+        suggestedTargetFiles: string[];
+        questions: Array<{ dimension: string }>;
+      };
+      expect(analyzeJson.mode).toBe("general");
+      expect(analyzeJson.suggestedTargetFiles).toEqual([]);
+      expect(analyzeJson.questions[0]?.dimension).toBe("safety");
+
+      const refineRes = await client.callTool({
+        name: "refine_prompt",
+        arguments: {
+          rawPrompt: "我想清理一下C盘，但是不想做高危操作",
+          mode: "general",
+          workspacePath: repoRoot,
+          clarifications: { q1: "A: 个人文档与聊天记录一律不碰" },
+        },
+      });
+      expect(refineRes.isError).toBeFalsy();
+      const refineText =
+        (refineRes.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
+      expect(refineText).not.toContain("<task>");
+      expect(refineText).toContain("**目标**");
+      expect(refineText).toContain("context=0");
+      for (const userMsg of observedUserContents) {
+        expect(userMsg).not.toContain("<project_context>");
+        expect(userMsg).not.toContain("packages/mcp/src/server.ts");
+      }
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
 });

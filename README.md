@@ -1,107 +1,181 @@
+<div align="center">
+
+<img src="./apps/web/public/favicon.svg" alt="TersePrompt Logo" width="64" height="64" />
+
 # TersePrompt
 
-**Context-aware prompt refinement engine for Coding Agents.**
+**Distill vague ideas into high-signal prompts — for both everyday AI assistants and Coding Agents.**
 
-TersePrompt 将开发者模糊的口语需求与本地代码库的轻量结构上下文结合，通过「先反问澄清关键工程边界 → 再输出极简 XML 工程指令」的两段式流程，减少 Coding Agent 盲目全仓搜索和多轮返工，实质性降低 Token 消耗。
+English | [简体中文](./README.zh-CN.md)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-zinc.svg)](./LICENSE)
+[![TypeScript](https://img.shields.io/badge/TypeScript-ESM%20Strict-3178C6.svg)](https://www.typescriptlang.org/)
+[![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB.svg)](https://v2.tauri.app/)
+
+</div>
 
 ---
 
-## Architecture (Phase 1 – Phase 3)
+**TersePrompt** turns messy, colloquial requests into crisp, unambiguous prompts through a two-stage workflow: **clarify genuine high-impact boundaries first (at most 3 short multiple-choice questions with recommended defaults), then compile into a terse, fluff-free instruction**—skipping questions automatically whenever your input is already clear (`ambiguityScore < 0.55`).
 
-采用“一核多壳”的 `pnpm` + TypeScript (ESM, strict) + Rust (Tauri v2) Monorepo 结构：
+## Highlights
 
-| Package / App | Name | 职责 |
-| :--- | :--- | :--- |
-| `packages/core` | `@terseprompt/core` | 轻量本地上下文扫描器（独立隔离在 `context/scanner.ts`）、两段式精炼引擎、Anti-Fluff 校验与原生 `fetch` OpenAI-Compatible 适配器；同时导出零 Node 依赖的 `@terseprompt/core/browser` 供 Web / Tauri 端直接复用 |
-| `packages/mcp` | `@terseprompt/mcp` | 基于 `@modelcontextprotocol/sdk` 的 STDIO MCP Server，暴露 `analyze_intent` 与 `refine_prompt` 两个工具（带短 TTL 上下文缓存） |
-| `packages/cli` | `@terseprompt/cli` (`tprompt`) | 本地终端调试工具，支持完整交互式澄清链路与 `--dry-run` 上下文快照/Token 估算模式 |
-| `apps/web` | `@terseprompt/web` | 基于 React + Vite + Tailwind CSS 的纯静态 Web 工作台（默认黑曜石深色、支持浅色切换、50/50 可拖拽双栏、免 Key 交互式 Demo、BYOK 本地配置、浏览器本地文件夹内存扫描），平台能力收敛在 `src/platform/adapter.ts` |
-| `apps/desktop` | `@terseprompt/desktop` | 基于 **Tauri v2** 的轻量桌面悬浮插件壳，零重复直接复用 `apps/web`，提供系统托盘常驻、全局热键（`Alt+Shift+P` / `Alt+Shift+O`）、剪贴板无痕抓词与一键贴回原窗口、以及 Rust 原生高速 `.gitignore` 本地工作区扫描 |
+- **Dual-Mode Segmented Switch (`General` | `Coding`)**
+  - **General Mode (`日常`)**: Built for writing, research, safe OS tasks, and everyday AI Q&A. Hides all developer clutter, ignores repository context, asks practical everyday boundary questions (`goal`, `audience`, `format`, `safety`, `tone`), and outputs clean, compact natural-language Markdown (**120–240 tokens**, zero XML tags).
+  - **Coding Mode (`开发`)**: Scans your local repository structure (`.gitignore`-aware, zero secret leakage), clarifies engineering boundaries (`scope`, `compatibility`, `error_handling`, `tech_choice`, `acceptance`, `security`), and compiles ultra-terse structured XML (`<task>`, `<target_files>`, `<constraints>`, `<acceptance_criteria>`) tailored to Coding Agents.
+- **Floating Orb + Frameless Spotlight Desktop App (`apps/desktop`, Tauri v2)**
+  - Draggable `48×48` obsidian floating orb (remembers position across restarts and multi-monitor/DPI setups) paired with a frameless `640px` single-column Spotlight panel that remembers its last closed coordinates and adapts height smoothly.
+  - **Stealth Text Grab (`Alt+Shift+O` / `Alt+Shift+0`)**: Grabs selected text from any app, backs up your clipboard first, and immediately restores it so your clipboard is never polluted.
+  - **One-Click Write-Back (`Ctrl+Shift+Enter`)**: Copies the refined prompt, hides the floating pane, returns focus cleanly to your previous app (filtering out TersePrompt's own PID windows), and pastes it straight into the active input box.
+- **Anti-Fluff Engine**: Hard-blocks roleplay filler (*"You are a senior expert with 20 years of experience..."*), unfilled `[TODO]` / `[请填写]` placeholders, conversational preamble/sign-off, and leaked XML tags in General mode—with automatic single-pass retry on violation.
+- **One Core, Four Delivery Shells**: Desktop floating app (Tauri v2), pure static Web workbench (`apps/web`), STDIO MCP Server (`@terseprompt/mcp`), and CLI (`tprompt`).
+
+---
+
+## Visual Preview
+
+> Place screenshots and recordings under `docs/assets/` before publishing your first release:
+> - `docs/assets/spotlight-coding.png` — Frameless 640px Spotlight panel in Coding mode
+> - `docs/assets/spotlight-general.png` — General mode natural-language refinement
+> - `docs/assets/floating-orb-workflow.gif` — Stealth grab (`Alt+Shift+O`) → clarify → write-back (`Ctrl+Shift+Enter`)
+> - `docs/assets/web-workbench.png` — Pure static dual-pane Web workbench (dark & light themes)
+
+---
+
+## Real Before / After Examples
+
+### 1. General Mode (`日常`) — Everyday Safe Task
+
+**Raw input:**
+> `我想清理一下C盘，但是不想做高危操作`
+
+**Stage 1 — Everyday boundary clarification (`ambiguityScore: 0.62`, `suggestedTargetFiles: []`):**
+1. `(safety)` 你希望清理到什么程度？ → **A. 只做完全安全的：临时文件、回收站、系统自带磁盘清理、卸载不用的小软件** *(Recommended)*
+2. `(format)` 你希望以什么形式呈现清理方案？ → **A. 分步骤操作指南（含每步预计释放空间与注意事项）** *(Recommended)*
+3. `(goal)` 这次清理有没有具体目标？ → **A. 没有硬性目标，腾出一些空间、电脑更流畅即可** *(Recommended)*
+
+**Stage 2 — Refined Natural-Language Prompt (~213 tokens, `Anti-Fluff PASS`, zero XML):**
+
+```markdown
+**目标**
+给一份 Windows C 盘安全清理的分步骤指南，让普通用户能照着做；不追求极限释放，只要安全腾出空间、让电脑更流畅即可。
+
+**要求与边界**
+- 只做完全安全的操作：清理临时文件、清空回收站、使用系统自带磁盘清理、卸载不用的小软件。
+- 不做高风险操作：不删除系统文件夹、Program Files、用户文档，不修改注册表，不使用来源不明的清理工具，不关闭系统服务。
+- 每一步写清操作路径、具体点击位置、预计释放空间与注意事项；不同 Windows 版本菜单名称有差异时简要注明。
+
+**输出格式**
+按低风险、高收益排序输出编号步骤，每步包含：做什么、怎么做、预计释放、注意；最后附总预计释放空间和安全检查清单。
+```
+
+### 2. Coding Mode (`开发`) — Repository-Aware Engineering Task
+
+**Raw input:**
+> `给 CLI 加一个把最终结果自动复制到剪贴板的开关`
+
+**Stage 1 — Engineering clarification (`ambiguityScore: 0.62`):**
+1. `(tech_choice)` 剪贴板写入方案？ → **A. 在 `@terseprompt/cli` 新增 `clipboardy`（ESM 开箱即用）** *(Recommended)*
+2. `(compatibility)` 参数命名与默认行为？ → **A. 默认关闭，显式传 `--copy` 开启** *(Recommended)*
+3. `(error_handling)` 无剪贴板环境失败如何处理？ → **A. 静默降级：stderr 输出单行警告，stdout 与退出码 0 不变** *(Recommended)*
+
+**Stage 2 — Refined XML Engineering Instruction (`Anti-Fluff PASS`):**
+
+```xml
+<task>为 @terseprompt/cli 增加剪贴板复制开关（默认关闭，传 `--copy` 开启），将最终输出结果写入系统剪贴板；复制不可用时向 stderr 输出单行警告并静默降级，stdout 与退出码 0 不变。</task>
+
+<target_files>
+- packages/cli/src/args.ts (参数解析)
+- packages/cli/src/index.ts (复制与降级)
+- packages/cli/package.json (新增 clipboardy)
+- packages/cli/tests/args.test.ts (参数单测)
+</target_files>
+
+<constraints>
+- 仅在 `@terseprompt/cli` 添加 `clipboardy` 依赖，直接使用 ESM 入口，不改 core/mcp。
+- 仅复制最终结果主体，不复制进度日志与 stderr 输出。
+- 同步更新 CLI help 文本说明新参数。
+</constraints>
+
+<acceptance_criteria>
+- `packages/cli/tests/args.test.ts` 覆盖默认关闭与显式 `--copy` 解析分支。
+- 剪贴板可用时正确写入；不可用时仅输出单行 stderr 警告且退出码为 0。
+- `pnpm test`、`pnpm typecheck`、`pnpm build` 全部通过。
+</acceptance_criteria>
+```
 
 ---
 
 ## Quick Start
 
-### 1. 安装与构建
+### Prerequisites
+
+- **Node.js** `>= 20` and **pnpm** (`corepack enable`)
+- **Rust** stable toolchain (only needed for building the Tauri v2 desktop app locally)
 
 ```bash
+git clone https://github.com/3490421788-droid/TersePrompt.git
+cd TersePrompt
 pnpm install
 pnpm -r build
 ```
 
-### 2. 运行测试与 MCP 冒烟验证
+### 1. Desktop App (`apps/desktop` — Floating Orb + Spotlight)
 
 ```bash
-pnpm test
-pnpm run test:mcp-smoke
-```
-
-### 3. 配置模型环境变量
-
-复制 `.env.example` 中的变量到你的 Shell 或 MCP 配置中（兼容 OpenAI、Gemini OpenAI 接口、DeepSeek、OpenRouter 及本地 Ollama）：
-
-```bash
-# OpenAI / OpenRouter / DeepSeek / Gemini OpenAI-compatible
-export TERSEPROMPT_API_KEY="sk-..."
-export TERSEPROMPT_BASE_URL="https://api.openai.com/v1"
-export TERSEPROMPT_MODEL="gpt-4o-mini"
-
-# 本地 Ollama（localhost 无需 API Key）
-# export TERSEPROMPT_BASE_URL="http://localhost:11434/v1"
-# export TERSEPROMPT_MODEL="qwen2.5-coder:7b"
-```
-
-### 4. 使用 CLI 本地调试
-
-```bash
-# Dry-run：不调用 LLM，仅输出精简上下文快照与 Token 估算
-pnpm cli "给登录加个限流" --cwd ./ --dry-run
-
-# 交互式两段精炼（扫描上下文 -> 回答最多 3 个澄清问题 -> 输出极简 XML 指令）
-pnpm cli "给登录加个限流" --cwd ./
-
-# 自动采纳推荐默认值（适合脚本调用）
-pnpm cli "给登录加个限流" --cwd ./ --yes
-```
-
-### 5. 启动纯静态 Web 体验版 (`apps/web`)
-
-```bash
-# 启动本地开发工作台（默认 http://localhost:5173）
-pnpm dev:web
-
-# 构建纯静态产物（输出至 apps/web/dist，零后端依赖）
-pnpm build:web
-```
-
-- **免 Key 体验**：打开即工作台，点击内置的 3 个样例即可体验完整“反问澄清 → 精炼 XML → 一键复制”流程。
-- **BYOK 直连**：点击右上角“模型设置”选择预设（DeepSeek / Gemini / OpenAI / OpenRouter / 本地 Ollama）并填入 API Key（仅存当前浏览器 `localStorage`，直连模型接口）。
-- **本地上下文**：支持直接粘贴 `tprompt --dry-run` 摘要，或在浏览器选择本地项目目录（纯内存提取目录树与依赖清单，自动过滤 `node_modules`/`.git`/`dist`/`.env*`，绝不上传文件）。
-
-### 6. 启动桌面悬浮插件 (`apps/desktop`, Tauri v2)
-
-```bash
-# 开发模式拉起置顶悬浮窗与系统托盘（自动复用 apps/web）
+# Development mode (launches floating orb + frameless Spotlight + system tray)
 pnpm desktop:dev
 
-# 打包发布版桌面安装包（产出至 apps/desktop/src-tauri/target/release/bundle）
+# Production installer bundle (output in apps/desktop/src-tauri/target/release/bundle)
 pnpm desktop:build
 ```
 
-- **全局快捷键**：
-  - `Alt + Shift + P`：全局唤起 / 隐藏浮窗（若已聚焦则隐藏）
-  - `Alt + Shift + O`：无痕抓取当前活动窗口选中的文本并唤起浮窗（自动备份并还原原剪贴板文本）
-  - `Ctrl + Shift + Enter`：一键将精炼 XML 贴回上一个活动窗口（失败时安全保留在剪贴板）
-  - `Esc` / 关闭按钮：隐藏至系统托盘（托盘左键切换显示/隐藏，右键支持置顶切换与退出）
-- **原生工作区扫描**：在桌面端点击「选择目录」调用系统原生选择器，通过 Rust `ignore` crate 毫秒级提取 `.gitignore` 过滤后的项目树、技术栈与 Git 摘要，并缓存最近 5 个工作区支持一键切换与刷新。
+**Desktop Shortcuts:**
 
----
+| Shortcut | Action |
+| :--- | :--- |
+| `Alt + Shift + P` | Toggle Spotlight panel globally (focus or hide) |
+| `Alt + Shift + O` / `Alt + Shift + 0` | Stealth-grab selected text from any app into Spotlight (preserves your clipboard) |
+| `Ctrl + Enter` | Analyze request (or generate from selections in Stage 1) |
+| `Ctrl + Shift + Enter` | Write refined prompt back and auto-paste into the previous active window |
+| `Esc` | Hide Spotlight panel (floating orb stays docked on screen) |
 
-## MCP Server 接入配置
+### 2. Pure Static Web Workbench (`apps/web`)
 
-先执行 `pnpm -r build` 生成 `packages/mcp/dist/index.js`，然后按客户端配置以下 JSON（将 `/ABSOLUTE/PATH/TO/TersePrompt` 替换为你的本地绝对路径）。
+```bash
+# Local dev workbench (http://localhost:5173)
+pnpm dev:web
 
-### Antigravity (`mcp_config.json`)
+# Static production build (apps/web/dist — deployable to GitHub Pages / Cloudflare Pages / Vercel)
+pnpm build:web
+```
+
+- **Zero-Key Demo Mode**: Works immediately out of the box with 3 built-in Coding samples and 3 General samples.
+- **BYOK Direct Connection**: Open **Settings** to configure DeepSeek, Gemini (OpenAI-compatible), OpenAI, OpenRouter, or local Ollama (`http://localhost:11434/v1`, no key required).
+
+### 3. CLI (`tprompt`)
+
+Copy `.env.example` to `.env` (or export `TERSEPROMPT_API_KEY`, `TERSEPROMPT_BASE_URL`, `TERSEPROMPT_MODEL` in your shell):
+
+```bash
+# Dry-run context scan & token estimate without calling an LLM
+pnpm cli "给登录加个限流" --cwd ./ --dry-run
+
+# Interactive coding-mode refinement (default)
+pnpm cli "给登录加个限流" --cwd ./
+
+# General everyday mode (skips workspace scanning, outputs clean Markdown)
+pnpm cli "我想清理一下C盘，但是不想做高危操作" --mode general
+
+# Auto-accept recommended clarification defaults (great for scripts)
+pnpm cli "我想清理一下C盘，但是不想做高危操作" -m general --yes
+```
+
+### 4. MCP Server (`@terseprompt/mcp`)
+
+Build once with `pnpm -r build`, then add the following entry to your MCP client configuration (replace `/ABSOLUTE/PATH/TO/TersePrompt` with your local clone path):
+
+**Antigravity (`mcp_config.json`) / Claude Desktop (`claude_desktop_config.json`) / Codex JSON:**
 
 ```json
 {
@@ -119,72 +193,39 @@ pnpm desktop:build
 }
 ```
 
-### Claude Desktop (`claude_desktop_config.json`)
-
-```json
-{
-  "mcpServers": {
-    "terseprompt": {
-      "command": "node",
-      "args": ["/ABSOLUTE/PATH/TO/TersePrompt/packages/mcp/dist/index.js"],
-      "env": {
-        "TERSEPROMPT_API_KEY": "sk-your-api-key",
-        "TERSEPROMPT_BASE_URL": "https://api.openai.com/v1",
-        "TERSEPROMPT_MODEL": "gpt-4o-mini"
-      }
-    }
-  }
-}
-```
-
-### Codex (`~/.codex/config.toml` 或 MCP JSON 导入)
-
-若通过支持 JSON 的 MCP 配置导入（如 Codex IDE 扩展）：
-
-```json
-{
-  "mcpServers": {
-    "terseprompt": {
-      "command": "node",
-      "args": ["/ABSOLUTE/PATH/TO/TersePrompt/packages/mcp/dist/index.js"],
-      "env": {
-        "TERSEPROMPT_API_KEY": "sk-your-api-key",
-        "TERSEPROMPT_BASE_URL": "https://api.openai.com/v1",
-        "TERSEPROMPT_MODEL": "gpt-4o-mini"
-      }
-    }
-  }
-}
-```
-
-或写入 Codex CLI `~/.codex/config.toml`：
-
-```toml
-[mcp_servers.terseprompt]
-command = "node"
-args = ["/ABSOLUTE/PATH/TO/TersePrompt/packages/mcp/dist/index.js"]
-
-[mcp_servers.terseprompt.env]
-TERSEPROMPT_API_KEY = "sk-your-api-key"
-TERSEPROMPT_BASE_URL = "https://api.openai.com/v1"
-TERSEPROMPT_MODEL = "gpt-4o-mini"
-```
+**Exposed MCP Tools:**
+- `analyze_intent({ rawPrompt, mode?, workspacePath?, maxDepth?, maxFiles? })` — Assesses ambiguity and returns up to 3 structured clarification questions (`mode`: `"coding"` default or `"general"`).
+- `refine_prompt({ rawPrompt, mode?, workspacePath?, clarifications?, maxDepth?, maxFiles? })` — Compiles the final terse XML (`coding`) or natural Markdown (`general`) prompt with token breakdown and Anti-Fluff status.
 
 ---
 
-## MCP Tools 说明
+## Privacy & Security
 
-1. **`analyze_intent`**
-   - 输入：`rawPrompt`（必填）、`workspacePath`（可选）、`maxDepth`（可选）、`maxFiles`（可选）
-   - 输出：模糊度评估、真实候选文件路径与最多 3 个带选项和推荐默认值的澄清问题（信息已充分时直接返回 `needsClarification: false`）。
-2. **`refine_prompt`**
-   - 输入：`rawPrompt`（必填）、`workspacePath`（可选）、`clarifications`（可选键值问答映射）、`maxDepth`（可选）、`maxFiles`（可选）
-   - 输出：无角色扮演废话、无方括号占位符的结构化 XML 工程指令（`<task>`、`<target_files>`、`<constraints>`、`<acceptance_criteria>`）以及上下文与 Token 摘要。
+- **Local-Only BYOK Storage**: API keys configured in Web or Desktop are stored strictly in local `localStorage` and sent directly from your machine to the model provider you choose. TersePrompt has **zero backend proxy or telemetry servers**.
+- **Strict Repository Boundary**: Both TypeScript and Rust local workspace scanners strictly honor `.gitignore`, skip `node_modules`/`.git`/`dist`/lockfiles/binaries, and **hard-block sensitive files** (`.env*`, `*.pem`, `*.key`, `*.p12`, `id_rsa`, service-account JSONs) from both directory trees and `git status`/`git diff --stat` summaries. Your source code is never uploaded to any third-party service.
+- **No Secret Bundling**: Local `.env` files are gitignored and never packaged into static Web assets or Tauri release installers.
+- **Stealth Clipboard Handling**: Global grab (`Alt+Shift+O` / `Alt+Shift+0`) backs up your existing clipboard text and restores it immediately after reading the selection.
+
+See [SECURITY.md](./SECURITY.md) for vulnerability reporting guidelines.
 
 ---
 
-## Security & Context Boundaries
+## Architecture
 
-- 严格遵守根目录与子目录 `.gitignore` 规则。
-- 默认排除 `node_modules`、`.git`、`dist`、锁文件与二进制资源。
-- 内置敏感文件强拦截（优先级高于 `.gitignore`）：`.env*`、`*.pem`、`*.key`、`*.p12`、`id_rsa`、服务账号凭证等永不进入目录树，且会自动从 `git status` / `git diff --stat` 输出中剔除。
+TersePrompt uses a **"One Core, Multiple Shells"** `pnpm` + TypeScript (ESM, strict) + Rust (Tauri v2) Monorepo:
+
+| Package / App | Name | Role |
+| :--- | :--- | :--- |
+| `packages/core` | `@terseprompt/core` | Dual-mode (`coding` / `general`) refinement engine, Anti-Fluff validator, OpenAI-compatible `fetch` adapter, local workspace scanner, and zero-Node `@terseprompt/core/browser` export |
+| `packages/mcp` | `@terseprompt/mcp` | STDIO MCP Server exposing `analyze_intent` & `refine_prompt` with short-TTL workspace caching |
+| `packages/cli` | `@terseprompt/cli` | Local terminal CLI (`tprompt`) supporting `--mode coding\|general`, `--dry-run`, and `--yes` |
+| `apps/web` | `@terseprompt/web` | Pure static React 19 + Vite 8 + Tailwind v4 workbench (dual-pane in browsers, code-split Spotlight & 3.5 kB Floating Orb in Tauri) |
+| `apps/desktop` | `@terseprompt/desktop` | Tauri v2 desktop shell reusing `apps/web` with zero React duplication, system tray, PID-filtered focus tracking, global hotkeys, and native Rust `ignore` workspace scanning |
+
+---
+
+## Contributing & License
+
+Contributions are welcome! See [CONTRIBUTING.md](./CONTRIBUTING.md) for local verification commands and architecture guidelines.
+
+Licensed under the [MIT License](./LICENSE).

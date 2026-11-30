@@ -53,6 +53,8 @@ export interface ScanOptions {
   extraIgnorePatterns?: string[];
 }
 
+export type PromptMode = "coding" | "general";
+
 export type ClarificationDimension =
   | "scope"
   | "compatibility"
@@ -60,6 +62,11 @@ export type ClarificationDimension =
   | "tech_choice"
   | "acceptance"
   | "security"
+  | "goal"
+  | "audience"
+  | "format"
+  | "safety"
+  | "tone"
   | "other";
 
 export interface ClarificationOption {
@@ -93,6 +100,7 @@ export type AntiFluffViolationCode =
   | "BRACKET_PLACEHOLDER"
   | "MISSING_XML_TAG"
   | "EMPTY_XML_SECTION"
+  | "UNEXPECTED_XML_TAG"
   | "PREAMBLE_OR_SIGNOFF";
 
 export interface AntiFluffViolation {
@@ -120,6 +128,7 @@ export interface TokenBreakdown {
 }
 
 export interface RefineResult {
+  mode?: PromptMode;
   refinedPrompt: string;
   sections: RefinedPromptSections;
   contextSummary: string;
@@ -170,6 +179,7 @@ export interface LLMProvider {
 
 export interface EngineOptions {
   provider?: LLMProvider;
+  mode?: PromptMode;
   temperature?: number;
   autoRetryOnFluff?: boolean;
   maxClarificationQuestions?: number;

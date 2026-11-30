@@ -216,7 +216,10 @@ fn collect_monitor_geometries(app: &AppHandle) -> Vec<MonitorGeometry> {
     list
 }
 
-fn primary_monitor_geometry(app: &AppHandle, fallback_list: &[MonitorGeometry]) -> Option<MonitorGeometry> {
+fn primary_monitor_geometry(
+    app: &AppHandle,
+    fallback_list: &[MonitorGeometry],
+) -> Option<MonitorGeometry> {
     if let Some(ref_win) = app
         .get_webview_window("main")
         .or_else(|| app.get_webview_window("orb"))
@@ -308,7 +311,12 @@ pub fn schedule_orb_position_save(app: &AppHandle, x: i32, y: i32) {
     let app_clone = app.clone();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(220));
-        if app_clone.state::<AppState>().orb_save_seq.load(Ordering::SeqCst) != seq {
+        if app_clone
+            .state::<AppState>()
+            .orb_save_seq
+            .load(Ordering::SeqCst)
+            != seq
+        {
             return;
         }
         let monitors = collect_monitor_geometries(&app_clone);
@@ -335,7 +343,12 @@ pub fn schedule_main_position_save(app: &AppHandle, x: i32, y: i32) {
     let app_clone = app.clone();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(220));
-        if app_clone.state::<AppState>().main_save_seq.load(Ordering::SeqCst) != seq {
+        if app_clone
+            .state::<AppState>()
+            .main_save_seq
+            .load(Ordering::SeqCst)
+            != seq
+        {
             return;
         }
         persist_window_position_sync(&app_clone, MAIN_POSITION_FILE, x, y);
@@ -489,7 +502,11 @@ pub fn set_orb_visible_state(app: &AppHandle, visible: bool) -> Result<bool, Str
 
     if let Ok(guard) = state.tray_orb_item.lock() {
         if let Some(item) = guard.as_ref() {
-            let label = if visible { "隐藏悬浮球" } else { "显示悬浮球" };
+            let label = if visible {
+                "隐藏悬浮球"
+            } else {
+                "显示悬浮球"
+            };
             let _ = item.set_text(label);
         }
     }
@@ -558,11 +575,14 @@ fn load_env_map_from_local_dotenv() -> std::collections::HashMap<String, String>
             }
         }
     }
-    let manifest_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("..");
-    candidate_dirs.push(manifest_root);
+    #[cfg(debug_assertions)]
+    {
+        let manifest_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        candidate_dirs.push(manifest_root);
+    }
 
     for dir in candidate_dirs {
         let env_file = dir.join(".env");
@@ -651,7 +671,10 @@ pub fn handle_main_window_focus_changed(app: &AppHandle, window: &Window, focuse
 
     let _ = window.set_always_on_top(false);
 
-    if window.is_visible().unwrap_or(false) && self_hwnd != 0 && fg_root != 0 && fg_root != self_hwnd
+    if window.is_visible().unwrap_or(false)
+        && self_hwnd != 0
+        && fg_root != 0
+        && fg_root != self_hwnd
     {
         input_sim::yield_behind_window(self_hwnd, fg_root);
     }
@@ -671,7 +694,11 @@ pub fn update_always_on_top_state(app: &AppHandle, pinned: bool) -> Result<bool,
 
     if let Ok(guard) = state.tray_pin_item.lock() {
         if let Some(item) = guard.as_ref() {
-            let label = if pinned { "取消置顶" } else { "置顶浮窗" };
+            let label = if pinned {
+                "取消置顶"
+            } else {
+                "置顶浮窗"
+            };
             let _ = item.set_text(label);
         }
     }
@@ -697,11 +724,7 @@ pub fn hide_main_window_internal(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-pub fn show_and_focus_main_window(
-    app: &AppHandle,
-    capture_previous_focus: bool,
-    source: &str,
-) {
+pub fn show_and_focus_main_window(app: &AppHandle, capture_previous_focus: bool, source: &str) {
     let state = app.state::<AppState>();
     let pinned_pref = state.always_on_top.load(Ordering::SeqCst);
 
@@ -751,9 +774,8 @@ pub fn toggle_main_window_from_orb(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let visible = win.is_visible().unwrap_or(false);
         let focused = win.is_focused().unwrap_or(false);
-        let blurred_by_self_recently = now_unix_ms()
-            .saturating_sub(state.last_main_self_blur_ms.load(Ordering::SeqCst))
-            < 500;
+        let blurred_by_self_recently =
+            now_unix_ms().saturating_sub(state.last_main_self_blur_ms.load(Ordering::SeqCst)) < 500;
 
         if visible && (focused || blurred_by_self_recently) {
             let _ = hide_main_window_internal(app);
@@ -837,10 +859,7 @@ pub fn start_orb_dragging(window: tauri::WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn show_orb_context_menu(
-    app: AppHandle,
-    window: tauri::WebviewWindow,
-) -> Result<(), String> {
+pub fn show_orb_context_menu(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
     let main_visible = app
         .get_webview_window("main")
         .and_then(|w| w.is_visible().ok())
@@ -968,11 +987,9 @@ pub async fn scan_workspace(
 pub async fn pick_workspace_directory(app: AppHandle) -> Result<Option<String>, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     app.dialog().file().pick_folder(move |folder| {
-        let resolved = folder.and_then(|f| f.into_path().ok()).map(|p| {
-            p.to_string_lossy()
-                .trim_start_matches(r"\\?\")
-                .to_string()
-        });
+        let resolved = folder
+            .and_then(|f| f.into_path().ok())
+            .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string());
         let _ = tx.send(resolved);
     });
 
@@ -1065,12 +1082,18 @@ mod tests {
     fn parses_dotenv_with_bom_quotes_and_export_prefix() {
         let raw = "\u{feff}# comment\nexport TERSEPROMPT_API_KEY=\"sk-test-123\"\nTERSEPROMPT_BASE_URL='https://api.deepseek.com/v1'\nTERSEPROMPT_MODEL=deepseek-flash\n";
         let map = parse_dotenv_map(raw);
-        assert_eq!(map.get("TERSEPROMPT_API_KEY").map(String::as_str), Some("sk-test-123"));
+        assert_eq!(
+            map.get("TERSEPROMPT_API_KEY").map(String::as_str),
+            Some("sk-test-123")
+        );
         assert_eq!(
             map.get("TERSEPROMPT_BASE_URL").map(String::as_str),
             Some("https://api.deepseek.com/v1")
         );
-        assert_eq!(map.get("TERSEPROMPT_MODEL").map(String::as_str), Some("deepseek-flash"));
+        assert_eq!(
+            map.get("TERSEPROMPT_MODEL").map(String::as_str),
+            Some("deepseek-flash")
+        );
         assert_eq!(infer_preset_id("https://api.deepseek.com/v1"), "deepseek");
         assert_eq!(infer_preset_id("http://localhost:11434/v1"), "ollama");
     }

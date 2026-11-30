@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="32" y1="2" x2="32" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#18181f" />
+      <stop offset="100%" stop-color="#09090c" />
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="68%" r="44%">
+      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#818cf8" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="spark" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#a5b4fc" />
+    </radialGradient>
+  </defs>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="15" fill="url(#bg)" stroke="rgba(255,255,255,0.16)" stroke-width="1.5" />
+  <rect x="2.5" y="2.5" width="59" height="59" rx="15" fill="url(#glow)" />
+  <rect x="14.5" y="15.5" width="35" height="6.4" rx="3.2" fill="#e4e4ec" fill-opacity="0.82" />
+  <rect x="21.5" y="26.8" width="21" height="6.4" rx="3.2" fill="#fafafa" />
+  <path d="M32 36.2C32.72 41.05 35.15 43.48 40 44.2C35.15 44.92 32.72 47.35 32 52.2C31.28 47.35 28.85 44.92 24 44.2C28.85 43.48 31.28 41.05 32 36.2Z" fill="url(#spark)" />
+</svg>

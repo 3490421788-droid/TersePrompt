@@ -14,8 +14,13 @@ const MENU_TOGGLE_PIN: &str = "tray_toggle_pin";
 const MENU_QUIT: &str = "tray_quit";
 
 pub fn setup_system_tray(app: &App) -> tauri::Result<()> {
-    let toggle_item =
-        MenuItem::with_id(app, MENU_TOGGLE_WINDOW, "显示 / 隐藏面板", true, None::<&str>)?;
+    let toggle_item = MenuItem::with_id(
+        app,
+        MENU_TOGGLE_WINDOW,
+        "显示 / 隐藏面板",
+        true,
+        None::<&str>,
+    )?;
     let orb_item = MenuItem::with_id(app, MENU_TOGGLE_ORB, "隐藏悬浮球", true, None::<&str>)?;
     let pin_item = MenuItem::with_id(app, MENU_TOGGLE_PIN, "取消置顶", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;

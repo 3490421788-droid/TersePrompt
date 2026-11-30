@@ -141,7 +141,13 @@ const SENSITIVE_EXACT_NAMES: &[&str] = &[
 ];
 
 const SENSITIVE_EXTS: &[&str] = &[
-    ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".secrets",
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".jks",
+    ".keystore",
+    ".secrets",
 ];
 
 fn basename_lower(posix_path: &str) -> String {
@@ -186,13 +192,8 @@ pub fn is_sensitive_path(relative_posix_path: &str) -> bool {
         }
     }
 
-    if (base.contains("service-account") || base.contains("service_account"))
+    (base.contains("service-account") || base.contains("service_account"))
         && base.ends_with(".json")
-    {
-        return true;
-    }
-
-    false
 }
 
 pub fn is_default_excluded_dir_name(name: &str) -> bool {
@@ -530,7 +531,10 @@ fn parse_package_json_into(
         if let Some(scripts) = obj.get("scripts").and_then(|v| v.as_object()) {
             for (k, v) in scripts {
                 if let Some(cmd) = v.as_str() {
-                    stack.scripts.entry(k.clone()).or_insert_with(|| cmd.to_string());
+                    stack
+                        .scripts
+                        .entry(k.clone())
+                        .or_insert_with(|| cmd.to_string());
                 }
             }
             if stack.test_command.is_none() && scripts.contains_key("test") {
@@ -669,7 +673,11 @@ fn parse_pyproject_toml_into(content: &str, max_deps: usize, stack: &mut TechSta
                         let dep = normalize_py_dep(&raw_item);
                         if !dep.is_empty() {
                             if is_dev_array {
-                                push_unique(&mut stack.dev_dependencies, dep.as_str(), Some(max_deps));
+                                push_unique(
+                                    &mut stack.dev_dependencies,
+                                    dep.as_str(),
+                                    Some(max_deps),
+                                );
                             } else {
                                 push_unique(&mut stack.dependencies, dep.as_str(), Some(max_deps));
                             }
@@ -854,8 +862,7 @@ pub fn scan_workspace_sync(
     include_git: bool,
 ) -> Result<ProjectContext, String> {
     let raw_path = Path::new(target_path);
-    let root = fs::canonicalize(raw_path)
-        .unwrap_or_else(|_| raw_path.to_path_buf());
+    let root = fs::canonicalize(raw_path).unwrap_or_else(|_| raw_path.to_path_buf());
 
     if !root.is_dir() {
         return Err(format!("工作区路径不是有效目录: {}", root.display()));
@@ -958,7 +965,10 @@ pub fn scan_workspace_sync(
                 if let Some(name) = item.file_name().to_str() {
                     if ft.is_dir() && is_default_excluded_dir_name(name) {
                         excluded_by_default += 1;
-                    } else if ft.is_file() && is_sensitive_path(name) && !seen_rel_set.contains(name) {
+                    } else if ft.is_file()
+                        && is_sensitive_path(name)
+                        && !seen_rel_set.contains(name)
+                    {
                         // Already excluded by .gitignore or our filter; ensure sensitive counter reflects hidden .env*
                         if excluded_sensitive == 0 {
                             excluded_sensitive += 1;
@@ -1119,11 +1129,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let root = dir.path();
 
-        write_test_file(
-            root,
-            ".gitignore",
-            "*.log\ntmp/\n!important.log\n!.env\n",
-        );
+        write_test_file(root, ".gitignore", "*.log\ntmp/\n!important.log\n!.env\n");
         write_test_file(
             root,
             "package.json",
@@ -1248,7 +1254,10 @@ mod tests {
 
         assert_eq!(ctx.root_name, "TersePrompt");
         assert!(ctx.files.iter().any(|f| f == "package.json"));
-        assert!(ctx.files.iter().any(|f| f == "packages/core/src/browser.ts"));
+        assert!(ctx
+            .files
+            .iter()
+            .any(|f| f == "packages/core/src/browser.ts"));
         assert!(!ctx.directory_tree.contains(".env"));
         assert!(!ctx.files.iter().any(|f| f.contains(".env")));
         assert!(!ctx.files.iter().any(|f| f.contains("target/")));

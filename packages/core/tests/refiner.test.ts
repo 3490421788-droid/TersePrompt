@@ -278,4 +278,97 @@ describe("two-stage refinement engine (analyzePrompt & refinePrompt)", () => {
     expect(analyzeMsgs[0]?.content).toContain("当前需求与挂载的项目上下文不匹配");
     expect(refineMsgs[0]?.content).toContain("CONTEXT RELEVANCE GUARD");
   });
+
+  it("ignores projectContext in general mode, supports everyday dimensions, and auto-retries leaked XML", async () => {
+    const analyzeMsgs = buildAnalyzeMessages("我想清理一下C盘，但是不想做高危操作", MOCK_CONTEXT, 3, "general");
+    const refineMsgs = buildRefineMessages("我想清理一下C盘，但是不想做高危操作", MOCK_CONTEXT, undefined, "general");
+
+    // Project context & directory tree must NOT be injected in general mode
+    expect(analyzeMsgs[1]?.content).not.toContain("<project_context>");
+    expect(analyzeMsgs[1]?.content).not.toContain("src/routes/login.ts");
+    expect(refineMsgs[1]?.content).not.toContain("<project_context>");
+    expect(refineMsgs[1]?.content).not.toContain("src/routes/login.ts");
+
+    const stage1Provider = createMockProvider([
+      JSON.stringify({
+        needsClarification: true,
+        ambiguityScore: 0.76,
+        reasoning: "需要明确不可删数据红线与输出形式。",
+        detectedIntent: "安全清理 Windows C 盘空间",
+        suggestedTargetFiles: ["src/routes/login.ts"], // should be stripped in general mode
+        questions: [
+          {
+            id: "q1",
+            dimension: "safety",
+            question: "哪些文件绝对不能动？",
+            options: [
+              { id: "A", label: "个人文档与聊天记录一律不碰", recommended: true },
+              { id: "B", label: "仅清理系统临时文件", recommended: false },
+            ],
+            defaultOption: "A",
+          },
+          {
+            id: "q2",
+            dimension: "format",
+            question: "希望怎么呈现步骤？",
+            options: [
+              { id: "A", label: "按风险从低到高的分步清单", recommended: true },
+              { id: "B", label: "精简 5 条快捷清单", recommended: false },
+            ],
+            defaultOption: "A",
+          },
+        ],
+      }),
+    ]);
+
+    const analysis = await analyzePrompt(
+      "我想清理一下C盘，但是不想做高危操作",
+      MOCK_CONTEXT,
+      stage1Provider,
+      "general",
+    );
+    expect(analysis.needsClarification).toBe(true);
+    expect(analysis.suggestedTargetFiles).toEqual([]);
+    expect(analysis.questions.map((q) => q.dimension)).toEqual(["safety", "format"]);
+
+    // Stage 2: first draft leaks XML & persona fluff, retry fixes into clean natural Markdown
+    let calls = 0;
+    const stage2Provider: LLMProvider = {
+      async complete(req: LLMCompletionRequest): Promise<LLMCompletionResponse> {
+        calls += 1;
+        if (calls === 1) {
+          expect(req.messages[1]?.content).not.toContain("<project_context>");
+          return {
+            content:
+              "你是一位拥有20年经验的资深专家。\n<task>清理 C 盘空间</task>\n<constraints>不做高危操作</constraints>",
+          };
+        }
+        const retryMsg = req.messages[req.messages.length - 1]?.content ?? "";
+        expect(retryMsg).toContain("UNEXPECTED_XML_TAG");
+        expect(retryMsg).toContain("PERSONA_FLUFF");
+        return {
+          content: `**目标**\n提供一份低风险、可逆的 Windows C 盘空间清理步骤。\n\n**要求与边界**\n- 个人文档、桌面与聊天记录一律不碰，仅清理系统临时文件与更新缓存。\n- 禁止修改注册表、强删系统目录或运行高危脚本。\n\n**输出格式**\n- 按风险从低到高分步列出操作路径与注意事项。`,
+        };
+      },
+      async completeJson<T>(req: LLMJsonRequest<T>): Promise<T> {
+        const res = await this.complete(req);
+        return parseJsonResponse<T>(res.content, req.validate);
+      },
+    };
+
+    const refined = await refinePrompt(
+      "我想清理一下C盘，但是不想做高危操作",
+      MOCK_CONTEXT,
+      { q1: "A: 个人文档与聊天记录一律不碰" },
+      stage2Provider,
+      "general",
+    );
+
+    expect(calls).toBe(2);
+    expect(refined.mode).toBe("general");
+    expect(refined.validation.valid).toBe(true);
+    expect(refined.estimatedTokens.projectContext).toBe(0);
+    expect(refined.refinedPrompt).not.toContain("<task>");
+    expect(refined.refinedPrompt).not.toContain("资深专家");
+  });
 });

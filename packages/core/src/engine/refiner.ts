@@ -7,6 +7,7 @@ import type {
   EngineOptions,
   LLMProvider,
   ProjectContext,
+  PromptMode,
   RefineResult,
 } from "../types.js";
 import { buildContextSummary, estimateTokens } from "../context/formatter.js";
@@ -19,12 +20,13 @@ import {
 import { normalizeRawInput } from "./heuristics.js";
 import {
   ANALYZE_JSON_SCHEMA,
+  GENERAL_ANALYZE_JSON_SCHEMA,
   buildAnalyzeMessages,
   buildAntiFluffRetryMessages,
   buildRefineMessages,
 } from "./prompts.js";
 
-const VALID_DIMENSIONS = new Set<ClarificationDimension>([
+const VALID_CODING_DIMENSIONS = new Set<ClarificationDimension>([
   "scope",
   "compatibility",
   "error_handling",
@@ -34,8 +36,18 @@ const VALID_DIMENSIONS = new Set<ClarificationDimension>([
   "other",
 ]);
 
+const VALID_GENERAL_DIMENSIONS = new Set<ClarificationDimension>([
+  "goal",
+  "audience",
+  "format",
+  "safety",
+  "tone",
+  "other",
+]);
+
 const OPTION_IDS = ["A", "B", "C"] as const;
 export const DEFAULT_CLARIFICATION_THRESHOLD = 0.55;
+export const GENERAL_MODE_CONTEXT_SUMMARY = "通用日常模式（未注入项目上下文）";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -44,6 +56,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function normalizeQuestion(
   raw: unknown,
   index: number,
+  mode: PromptMode,
 ): ClarificationQuestion | null {
   if (!isRecord(raw)) return null;
 
@@ -110,11 +123,13 @@ function normalizeQuestion(
     opt.recommended = opt.id === defaultOpt.id;
   }
 
+  const validDims =
+    mode === "general" ? VALID_GENERAL_DIMENSIONS : VALID_CODING_DIMENSIONS;
   const rawDim =
     typeof raw.dimension === "string"
       ? (raw.dimension.trim().toLowerCase().replace(/[\s-]+/g, "_") as ClarificationDimension)
       : "other";
-  const dimension: ClarificationDimension = VALID_DIMENSIONS.has(rawDim) ? rawDim : "other";
+  const dimension: ClarificationDimension = validDims.has(rawDim) ? rawDim : "other";
 
   const id =
     typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `q${index + 1}`;
@@ -130,9 +145,10 @@ function normalizeQuestion(
 
 function validateAndNormalizeAnalyzeResult(
   data: unknown,
-  projectContext: ProjectContext,
+  projectContext: ProjectContext | null | undefined,
   maxQuestions: number,
   clarificationThreshold: number,
+  mode: PromptMode,
 ): AnalyzeResult {
   if (!isRecord(data)) {
     throw new Error("Analyze response must be a JSON object.");
@@ -142,13 +158,17 @@ function validateAndNormalizeAnalyzeResult(
     throw new Error("Analyze response missing boolean field `needsClarification`.");
   }
 
-  const realFileSet = new Set(projectContext.files);
-  const rawSuggested = Array.isArray(data.suggestedTargetFiles)
-    ? data.suggestedTargetFiles
-    : [];
-  const suggestedTargetFiles = rawSuggested
-    .filter((f): f is string => typeof f === "string" && realFileSet.has(f.trim()))
-    .map((f) => f.trim());
+  // General mode strictly forbids suggested repository files.
+  let suggestedTargetFiles: string[] = [];
+  if (mode === "coding" && projectContext) {
+    const realFileSet = new Set(projectContext.files);
+    const rawSuggested = Array.isArray(data.suggestedTargetFiles)
+      ? data.suggestedTargetFiles
+      : [];
+    suggestedTargetFiles = rawSuggested
+      .filter((f): f is string => typeof f === "string" && realFileSet.has(f.trim()))
+      .map((f) => f.trim());
+  }
 
   const clampedMax = Math.min(3, Math.max(1, maxQuestions));
   const rawQuestions = Array.isArray(data.questions) ? data.questions : [];
@@ -156,7 +176,7 @@ function validateAndNormalizeAnalyzeResult(
 
   if (data.needsClarification) {
     for (let i = 0; i < rawQuestions.length && questions.length < clampedMax; i += 1) {
-      const normalized = normalizeQuestion(rawQuestions[i], questions.length);
+      const normalized = normalizeQuestion(rawQuestions[i], questions.length, mode);
       if (normalized) {
         questions.push(normalized);
       }
@@ -182,7 +202,9 @@ function validateAndNormalizeAnalyzeResult(
       typeof data.reasoning === "string" && data.reasoning.trim()
         ? data.reasoning.trim()
         : needsClarification
-          ? "Key engineering boundaries need clarification."
+          ? mode === "general"
+            ? "Key task boundaries need quick confirmation."
+            : "Key engineering boundaries need clarification."
           : "Request is sufficiently specified for direct execution.",
     detectedIntent:
       typeof data.detectedIntent === "string" && data.detectedIntent.trim()
@@ -202,16 +224,24 @@ function isLLMProvider(value: unknown): value is LLMProvider {
   );
 }
 
-function resolveOptions(providerOrOptions?: LLMProvider | EngineOptions): EngineOptions {
-  if (!providerOrOptions) return {};
-  if (isLLMProvider(providerOrOptions)) {
-    return { provider: providerOrOptions };
+function resolveOptions(
+  providerOrOptions?: LLMProvider | EngineOptions,
+  explicitMode?: PromptMode,
+): EngineOptions {
+  const base: EngineOptions = !providerOrOptions
+    ? {}
+    : isLLMProvider(providerOrOptions)
+      ? { provider: providerOrOptions }
+      : { ...providerOrOptions };
+  if (explicitMode) {
+    base.mode = explicitMode;
   }
-  return providerOrOptions;
+  return base;
 }
 
 export class TersePromptEngine {
   private readonly provider: LLMProvider;
+  private readonly defaultMode: PromptMode;
   private readonly temperature: number;
   private readonly autoRetryOnFluff: boolean;
   private readonly maxClarificationQuestions: number;
@@ -219,6 +249,7 @@ export class TersePromptEngine {
 
   constructor(options: EngineOptions = {}) {
     this.provider = options.provider ?? createProviderFromEnv();
+    this.defaultMode = options.mode ?? "coding";
     this.temperature = options.temperature ?? 0.2;
     this.autoRetryOnFluff = options.autoRetryOnFluff ?? true;
     this.maxClarificationQuestions = Math.min(
@@ -233,76 +264,104 @@ export class TersePromptEngine {
 
   async analyzePrompt(
     rawInput: string,
-    projectContext: ProjectContext,
+    projectContext?: ProjectContext | null,
+    mode?: PromptMode,
   ): Promise<AnalyzeResult> {
     const normalizedInput = normalizeRawInput(rawInput);
     if (!normalizedInput) {
       throw new Error("rawInput must not be empty.");
     }
 
+    const effectiveMode: PromptMode = mode ?? this.defaultMode;
+    const effectiveContext = effectiveMode === "general" ? null : projectContext;
+
     const messages = buildAnalyzeMessages(
       normalizedInput,
-      projectContext,
+      effectiveContext,
       this.maxClarificationQuestions,
+      effectiveMode,
     );
 
     return this.provider.completeJson<AnalyzeResult>({
       messages,
       temperature: this.temperature,
-      jsonSchema: ANALYZE_JSON_SCHEMA,
+      jsonSchema:
+        effectiveMode === "general" ? GENERAL_ANALYZE_JSON_SCHEMA : ANALYZE_JSON_SCHEMA,
       validate: (data) =>
         validateAndNormalizeAnalyzeResult(
           data,
-          projectContext,
+          effectiveContext,
           this.maxClarificationQuestions,
           this.clarificationThreshold,
+          effectiveMode,
         ),
     });
   }
 
   async refinePrompt(
     rawInput: string,
-    projectContext: ProjectContext,
+    projectContext?: ProjectContext | null,
     answers?: ClarificationAnswers,
+    mode?: PromptMode,
   ): Promise<RefineResult> {
     const normalizedInput = normalizeRawInput(rawInput);
     if (!normalizedInput) {
       throw new Error("rawInput must not be empty.");
     }
 
-    const messages = buildRefineMessages(normalizedInput, projectContext, answers);
+    const effectiveMode: PromptMode = mode ?? this.defaultMode;
+    const effectiveContext = effectiveMode === "general" ? null : projectContext;
+
+    const messages = buildRefineMessages(
+      normalizedInput,
+      effectiveContext,
+      answers,
+      effectiveMode,
+    );
     const firstResponse = await this.provider.complete({
       messages,
       temperature: this.temperature,
     });
 
     let refinedPrompt = sanitizeRefinedPrompt(firstResponse.content);
-    let validation = validateRefinedPrompt(refinedPrompt);
+    let validation = validateRefinedPrompt(refinedPrompt, effectiveMode);
 
     if (!validation.valid && this.autoRetryOnFluff) {
       const retryMessages = buildAntiFluffRetryMessages(
         messages,
         refinedPrompt,
         validation.violations,
+        effectiveMode,
       );
       const retryResponse = await this.provider.complete({
         messages: retryMessages,
         temperature: 0.1,
       });
       refinedPrompt = sanitizeRefinedPrompt(retryResponse.content);
-      validation = validateRefinedPrompt(refinedPrompt);
+      validation = validateRefinedPrompt(refinedPrompt, effectiveMode);
     }
 
-    const sections = extractXmlSections(refinedPrompt);
-    const contextSummary = buildContextSummary(projectContext);
+    const sections =
+      effectiveMode === "general"
+        ? { task: "", targetFiles: [], constraints: [], acceptanceCriteria: [] }
+        : extractXmlSections(refinedPrompt);
+
+    const contextSummary =
+      effectiveMode === "general"
+        ? GENERAL_MODE_CONTEXT_SUMMARY
+        : effectiveContext
+          ? buildContextSummary(effectiveContext)
+          : "No workspace attached";
 
     return {
+      mode: effectiveMode,
       refinedPrompt,
       sections,
       contextSummary,
       estimatedTokens: {
         rawInput: estimateTokens(normalizedInput),
-        projectContext: projectContext.estimatedTokens,
+        projectContext:
+          effectiveMode === "general" ? 0 : effectiveContext?.estimatedTokens ?? 0,
         refinedPrompt: estimateTokens(refinedPrompt),
       },
       validation,
@@ -312,19 +371,23 @@ export class TersePromptEngine {
 
 export async function analyzePrompt(
   rawInput: string,
-  projectContext: ProjectContext,
+  projectContext?: ProjectContext | null,
   providerOrOptions?: LLMProvider | EngineOptions,
+  mode?: PromptMode,
 ): Promise<AnalyzeResult> {
-  const engine = new TersePromptEngine(resolveOptions(providerOrOptions));
-  return engine.analyzePrompt(rawInput, projectContext);
+  const opts = resolveOptions(providerOrOptions, mode);
+  const engine = new TersePromptEngine(opts);
+  return engine.analyzePrompt(rawInput, projectContext, opts.mode);
 }
 
 export async function refinePrompt(
   rawInput: string,
-  projectContext: ProjectContext,
+  projectContext?: ProjectContext | null,
   answers?: ClarificationAnswers,
   providerOrOptions?: LLMProvider | EngineOptions,
+  mode?: PromptMode,
 ): Promise<RefineResult> {
-  const engine = new TersePromptEngine(resolveOptions(providerOrOptions));
-  return engine.refinePrompt(rawInput, projectContext, answers);
+  const opts = resolveOptions(providerOrOptions, mode);
+  const engine = new TersePromptEngine(opts);
+  return engine.refinePrompt(rawInput, projectContext, answers, opts.mode);
 }

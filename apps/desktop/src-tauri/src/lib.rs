@@ -97,12 +97,11 @@ pub fn run() {
                 WindowEvent::Focused(focused) => {
                     handle_main_window_focus_changed(window.app_handle(), window, *focused);
                 }
-                WindowEvent::Moved(pos) => {
+                WindowEvent::Moved(pos)
                     if window.is_visible().unwrap_or(false)
-                        && !window.is_minimized().unwrap_or(false)
-                    {
-                        schedule_main_position_save(window.app_handle(), pos.x, pos.y);
-                    }
+                        && !window.is_minimized().unwrap_or(false) =>
+                {
+                    schedule_main_position_save(window.app_handle(), pos.x, pos.y);
                 }
                 _ => {}
             },
@@ -111,12 +110,11 @@ pub fn run() {
                     api.prevent_close();
                     let _ = set_orb_visible_state(window.app_handle(), false);
                 }
-                WindowEvent::Moved(pos) => {
+                WindowEvent::Moved(pos)
                     if window.is_visible().unwrap_or(false)
-                        && !window.is_minimized().unwrap_or(false)
-                    {
-                        schedule_orb_position_save(window.app_handle(), pos.x, pos.y);
-                    }
+                        && !window.is_minimized().unwrap_or(false) =>
+                {
+                    schedule_orb_position_save(window.app_handle(), pos.x, pos.y);
                 }
                 _ => {}
             },

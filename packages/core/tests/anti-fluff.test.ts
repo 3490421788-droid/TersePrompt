@@ -88,4 +88,36 @@ describe("Anti-Fluff output validation and sanitization", () => {
     expect(sanitized).toBe(CLEAN_REFINED_PROMPT);
     expect(validateRefinedPrompt(sanitized).valid).toBe(true);
   });
+
+  it("validates general mode prompts: accepts clean Markdown and rejects leaked XML or roleplay fluff", () => {
+    const cleanGeneral = `**目标**
+提供一份安全、可逆的 Windows C 盘空间清理指南。
+
+**要求与边界**
+- 个人文档、桌面与聊天记录一律不碰，仅清理系统临时文件与更新缓存。
+- 禁止修改注册表或删除系统核心目录。
+
+**输出格式**
+- 按风险从低到高列出分步清单，每步注明预计释放空间与注意事项。`;
+
+    expect(validateRefinedPrompt(cleanGeneral, "general")).toEqual({
+      valid: true,
+      violations: [],
+    });
+
+    const leakedXml = `<task>清理 C 盘</task>\n<constraints>不要删系统文件</constraints>`;
+    const xmlCheck = validateRefinedPrompt(leakedXml, "general");
+    expect(xmlCheck.valid).toBe(false);
+    expect(xmlCheck.violations.some((v) => v.code === "UNEXPECTED_XML_TAG")).toBe(true);
+
+    const fluffyGeneral = `好的，以下是为您优化的提示词：
+你是一位拥有20年经验的资深顾问，请帮我整理 [请填写主题]。
+希望这对你有帮助！`;
+    const fluffCheck = validateRefinedPrompt(fluffyGeneral, "general");
+    expect(fluffCheck.valid).toBe(false);
+    const codes = fluffCheck.violations.map((v) => v.code);
+    expect(codes).toContain("PERSONA_FLUFF");
+    expect(codes).toContain("BRACKET_PLACEHOLDER");
+    expect(codes).toContain("PREAMBLE_OR_SIGNOFF");
+  });
 });

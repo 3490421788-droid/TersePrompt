@@ -207,20 +207,41 @@ export default function FloatingOrb() {
         }}
         className="tp-orb-btn relative flex items-center justify-center text-zinc-100 outline-none"
       >
-        {/* Minimal obsidian >_ terminal glyph */}
+        {/* TersePrompt Distillation Beam mark: wide raw input -> compressed -> refined spark */}
         <svg
-          width="20"
-          height="20"
+          width="22"
+          height="22"
           viewBox="0 0 24 24"
           fill="none"
-          stroke="currentColor"
-          strokeWidth="2.1"
-          strokeLinecap="round"
-          strokeLinejoin="round"
           aria-hidden="true"
         >
-          <polyline points="4 17 10 11 4 5" />
-          <line x1="12" y1="19" x2="20" y2="19" />
+          <defs>
+            <radialGradient id="tp-orb-spark" cx="50%" cy="50%" r="55%">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="100%" stopColor="#a5b4fc" />
+            </radialGradient>
+          </defs>
+          <rect
+            x="4"
+            y="4.4"
+            width="16"
+            height="2.9"
+            rx="1.45"
+            fill="#e4e4ec"
+            fillOpacity="0.82"
+          />
+          <rect
+            x="7.2"
+            y="9.7"
+            width="9.6"
+            height="2.9"
+            rx="1.45"
+            fill="#fafafa"
+          />
+          <path
+            d="M12 14.05C12.33 16.2 13.4 17.27 15.55 17.6C13.4 17.93 12.33 19 12 21.15C11.67 19 10.6 17.93 8.45 17.6C10.6 17.27 11.67 16.2 12 14.05Z"
+            fill="url(#tp-orb-spark)"
+          />
         </svg>
 
         {/* Subtle status dot when panel is expanded or LLM is busy */}

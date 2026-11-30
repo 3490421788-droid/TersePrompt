@@ -1,9 +1,9 @@
 import { CheckCircle2 } from "lucide-react";
 import type {
   AnalyzeResult,
-  ClarificationDimension,
   ClarificationQuestion,
 } from "@terseprompt/core/browser";
+import { MODE_DIMENSION_LABELS } from "../mode/mode-state";
 
 export interface QuestionSelectionState {
   selectedOptionId: string;
@@ -18,15 +18,7 @@ interface ClarificationPanelProps {
   onCustomChange: (questionId: string, text: string) => void;
 }
 
-const DIMENSION_LABELS: Record<ClarificationDimension, string> = {
-  scope: "scope",
-  compatibility: "compatibility",
-  error_handling: "error_handling",
-  tech_choice: "tech_choice",
-  acceptance: "acceptance",
-  security: "security",
-  other: "other",
-};
+const DIMENSION_LABELS = MODE_DIMENSION_LABELS;
 
 function QuestionRow({
   index,

@@ -1,5 +1,5 @@
-/// Pure DPI-aware physical pixel geometry helpers for positioning and clamping
-/// the floating `orb` and `main` Spotlight windows across single & multi-monitor setups.
+//! Pure DPI-aware physical pixel geometry helpers for positioning and clamping
+//! the floating `orb` and `main` Spotlight windows across single & multi-monitor setups.
 
 pub const ORB_LOGICAL_SIZE: f64 = 68.0;
 pub const SPOTLIGHT_CARD_LOGICAL_WIDTH: f64 = 640.0;
@@ -106,7 +106,8 @@ pub fn clamp_orb_position(
     };
 
     let area = target.work_area;
-    let clamped_size = logical_to_physical(ORB_LOGICAL_SIZE, target.scale_factor).max(orb_phys_size);
+    let clamped_size =
+        logical_to_physical(ORB_LOGICAL_SIZE, target.scale_factor).max(orb_phys_size);
     let max_x = area.x.saturating_add((area.width - clamped_size).max(0));
     let max_y = area.y.saturating_add((area.height - clamped_size).max(0));
 
@@ -164,14 +165,17 @@ pub fn compute_spotlight_position(
 }
 
 /// Clamps Spotlight logical height within `[MIN, MAX]` AND within the target monitor's logical work area.
-pub fn clamp_spotlight_logical_height(requested_logical_height: f64, target: MonitorGeometry) -> f64 {
+pub fn clamp_spotlight_logical_height(
+    requested_logical_height: f64,
+    target: MonitorGeometry,
+) -> f64 {
     let scale = if target.scale_factor.is_finite() && target.scale_factor > 0.25 {
         target.scale_factor
     } else {
         1.0
     };
-    let max_fit_logical = (f64::from(target.work_area.height) / scale - 16.0)
-        .max(SPOTLIGHT_MIN_WINDOW_HEIGHT);
+    let max_fit_logical =
+        (f64::from(target.work_area.height) / scale - 16.0).max(SPOTLIGHT_MIN_WINDOW_HEIGHT);
     let upper = SPOTLIGHT_MAX_WINDOW_HEIGHT.min(max_fit_logical);
     requested_logical_height
         .clamp(SPOTLIGHT_MIN_WINDOW_HEIGHT, upper)
@@ -286,13 +290,8 @@ mod tests {
         };
 
         // Dragged position inside primary monitor is restored verbatim
-        let restored = clamp_spotlight_position(
-            180,
-            320,
-            SPOTLIGHT_WINDOW_LOGICAL_WIDTH,
-            250.0,
-            &[primary],
-        );
+        let restored =
+            clamp_spotlight_position(180, 320, SPOTLIGHT_WINDOW_LOGICAL_WIDTH, 250.0, &[primary]);
         assert_eq!(restored, (180, 320));
 
         // Dragged position on left secondary monitor is restored verbatim
@@ -306,13 +305,8 @@ mod tests {
         assert_eq!(restored_left, (-1200, 210));
 
         // After unplugging a right monitor, position at x=2500 is clamped safely onto primary
-        let clamped = clamp_spotlight_position(
-            2500,
-            950,
-            SPOTLIGHT_WINDOW_LOGICAL_WIDTH,
-            250.0,
-            &[primary],
-        );
+        let clamped =
+            clamp_spotlight_position(2500, 950, SPOTLIGHT_WINDOW_LOGICAL_WIDTH, 250.0, &[primary]);
         let phys_w = logical_to_physical(SPOTLIGHT_WINDOW_LOGICAL_WIDTH, 1.25);
         let phys_h = logical_to_physical(250.0, 1.25);
         assert_eq!(clamped, (1920 - phys_w, 1040 - phys_h));

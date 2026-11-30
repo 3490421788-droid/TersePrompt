@@ -16,9 +16,19 @@ describe("CLI argument parser", () => {
 
     expect(parsed.rawPrompt).toBe("给登录加个限流");
     expect(parsed.cwd).toBe("./demo");
+    expect(parsed.mode).toBe("coding");
     expect(parsed.dryRun).toBe(true);
     expect(parsed.maxDepth).toBe(3);
     expect(parsed.maxFiles).toBe(50);
+  });
+
+  it("parses --mode / -m values and rejects unknown modes", () => {
+    expect(parseCliArgs(["整理周报", "--mode", "general"]).mode).toBe("general");
+    expect(parseCliArgs(["整理周报", "-m", "general"]).mode).toBe("general");
+    expect(parseCliArgs(["优化扫描器", "-m", "coding"]).mode).toBe("coding");
+    expect(() => parseCliArgs(["test", "--mode", "invalid"])).toThrow(
+      /Invalid value for --mode/,
+    );
   });
 
   it("rejects invalid integer values for --max-depth", () => {

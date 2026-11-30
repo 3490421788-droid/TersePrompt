@@ -2,15 +2,18 @@ import {
   buildContextSummary,
   estimateTokens,
   extractXmlSections,
+  GENERAL_MODE_CONTEXT_SUMMARY,
   validateRefinedPrompt,
   type AnalyzeResult,
   type ClarificationAnswers,
   type ProjectContext,
+  type PromptMode,
   type RefineResult,
 } from "@terseprompt/core/browser";
 
 export interface DemoScenario {
   id: string;
+  mode: PromptMode;
   tag: string;
   title: string;
   rawPrompt: string;
@@ -110,9 +113,14 @@ function pickAnswer(
   return answers[questionId]?.trim() || answers[questionText]?.trim() || fallback;
 }
 
+function stripOptionPrefix(answer: string): string {
+  return answer.replace(/^[A-C]:\s*/, "").trim();
+}
+
 export const DEMO_SCENARIOS: DemoScenario[] = [
   {
     id: "vague-scanner",
+    mode: "coding",
     tag: "模糊优化",
     title: "帮我优化一下扫描器，感觉现在不够稳",
     rawPrompt: "帮我优化一下扫描器，感觉现在不够稳",
@@ -214,7 +222,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
       );
       const addsWarnings = q2.startsWith("A") || q2.includes("warnings");
 
-      return `<task>优化 packages/core/src/context/scanner.ts 的稳定性：聚焦「${q1.replace(/^[A-C]:\s*/, "")}」，并按「${q2.replace(/^[A-C]:\s*/, "")}」处理不可读条目。</task>
+      return `<task>优化 packages/core/src/context/scanner.ts 的稳定性：聚焦「${stripOptionPrefix(q1)}」，并按「${stripOptionPrefix(q2)}」处理不可读条目。</task>
 
 <target_files>
 - packages/core/src/context/scanner.ts (扫描容错)${addsWarnings ? "\n- packages/core/src/types.ts (warnings 类型)" : ""}
@@ -228,7 +236,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
 </constraints>
 
 <acceptance_criteria>
-- ${q3.replace(/^[A-C]:\s*/, "")}。
+- ${stripOptionPrefix(q3)}。
 - 异常条目按约定策略处理，其余可读文件与目录树不受污染。
 - \`pnpm test\`、\`pnpm typecheck\`、\`pnpm build\` 全部通过。
 </acceptance_criteria>`;
@@ -236,6 +244,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
   },
   {
     id: "explicit-test",
+    mode: "coding",
     tag: "明确指令（跳过反问）",
     title: "给 scanner 的 .gitignore 过滤补嵌套目录单测",
     rawPrompt:
@@ -274,6 +283,7 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
   },
   {
     id: "implicit-cli-copy",
+    mode: "coding",
     tag: "隐含路径",
     title: "给 CLI 加一个自动复制到剪贴板的开关",
     rawPrompt: "给 CLI 加一个把最终结果自动复制到剪贴板的开关",
@@ -392,28 +402,299 @@ export const DEMO_SCENARIOS: DemoScenario[] = [
   },
 ];
 
-export function findMatchingDemoScenario(rawInput: string): DemoScenario | undefined {
+export const GENERAL_DEMO_SCENARIOS: DemoScenario[] = [
+  {
+    id: "general-clean-cdrive",
+    mode: "general",
+    tag: "安全清理电脑",
+    title: "我想清理一下C盘，但是不想做高危操作",
+    rawPrompt: "我想清理一下C盘，但是不想做高危操作",
+    analysis: {
+      needsClarification: true,
+      ambiguityScore: 0.74,
+      reasoning:
+        "需要确认不可触碰的数据范围、是否允许使用第三方分析工具以及希望的操作指引格式，才能给出既安全又能真正释放空间的方案。",
+      detectedIntent: "获取低风险、不会误删系统或个人数据的 Windows C 盘空间清理指南",
+      suggestedTargetFiles: [],
+      questions: [
+        {
+          id: "q1",
+          dimension: "safety",
+          question: "哪些文件或数据绝对不能动？",
+          options: [
+            {
+              id: "A",
+              label: "个人文档、桌面、下载和聊天记录一律不碰，只清理系统缓存与更新残留",
+              recommended: true,
+            },
+            {
+              id: "B",
+              label: "只清理回收站和系统临时文件，任何软件缓存都先保留",
+              recommended: false,
+            },
+          ],
+          defaultOption: "A",
+        },
+        {
+          id: "q2",
+          dimension: "goal",
+          question: "你希望用哪种方式完成清理？",
+          options: [
+            {
+              id: "A",
+              label: "仅使用 Windows 自带功能（存储感知 / 磁盘清理 / 手动安全步骤），不装第三方工具",
+              recommended: true,
+            },
+            {
+              id: "B",
+              label: "允许推荐 1–2 个免费口碑好的空间分析工具定位大文件，删除仍由我手动确认",
+              recommended: false,
+            },
+          ],
+          defaultOption: "A",
+        },
+        {
+          id: "q3",
+          dimension: "format",
+          question: "希望怎么呈现清理步骤？",
+          options: [
+            {
+              id: "A",
+              label: "按风险从低到高排序的分步清单，每步注明操作路径、预计释放空间和注意事项",
+              recommended: true,
+            },
+            {
+              id: "B",
+              label: "精简 5 条最有效、最安全的快捷动作清单",
+              recommended: false,
+            },
+          ],
+          defaultOption: "A",
+        },
+      ],
+    },
+    buildRefinedPrompt(answers) {
+      const q1 = stripOptionPrefix(
+        pickAnswer(
+          answers,
+          "q1",
+          "哪些文件或数据绝对不能动？",
+          "A: 个人文档、桌面、下载和聊天记录一律不碰，只清理系统缓存与更新残留",
+        ),
+      );
+      const q2 = stripOptionPrefix(
+        pickAnswer(
+          answers,
+          "q2",
+          "你希望用哪种方式完成清理？",
+          "A: 仅使用 Windows 自带功能（存储感知 / 磁盘清理 / 手动安全步骤），不装第三方工具",
+        ),
+      );
+      const q3 = stripOptionPrefix(
+        pickAnswer(
+          answers,
+          "q3",
+          "希望怎么呈现清理步骤？",
+          "A: 按风险从低到高排序的分步清单，每步注明操作路径、预计释放空间和注意事项",
+        ),
+      );
+
+      return `**目标**
+提供一份安全、可逆的 Windows C 盘空间清理方案，在不影响系统稳定和日常软件运行的前提下有效释放磁盘空间。
+
+**要求与边界**
+- 数据红线：${q1}。
+- 操作方式：${q2}。
+- 禁止涉及修改注册表、删除系统核心目录（如 System32、WinSxS 手动强删）、关闭系统保护或执行高危管理员清理脚本。
+- 涉及大文件迁移（如休眠文件、微信/聊天目录）时，必须先标明前置确认项与回退方法。
+
+**输出格式**
+- ${q3}。
+- 全文控制在清晰易读的日常用语中，避免堆砌专业命令行术语。`;
+    },
+  },
+  {
+    id: "general-weekly-report",
+    mode: "general",
+    tag: "整理工作周报",
+    title: "帮我把这周零散的工作记录整理成周报",
+    rawPrompt: "帮我把这周零散的工作记录整理成周报",
+    analysis: {
+      needsClarification: true,
+      ambiguityScore: 0.68,
+      reasoning:
+        "周报的阅读对象、结构重点和篇幅直接决定写法（汇报成果 vs 同步进展与卡点），先明确边界可避免产出官话或流水账。",
+      detectedIntent: "将零散工作笔记提炼为结构清晰的工作周报",
+      suggestedTargetFiles: [],
+      questions: [
+        {
+          id: "q1",
+          dimension: "audience",
+          question: "这份周报主要发给谁看？",
+          options: [
+            {
+              id: "A",
+              label: "直属主管（突出关键进展、结果量化与需要协助的卡点）",
+              recommended: true,
+            },
+            {
+              id: "B",
+              label: "跨部门/项目组同步（突出里程碑、依赖事项和下周接口人）",
+              recommended: false,
+            },
+          ],
+          defaultOption: "A",
+        },
+        {
+          id: "q2",
+          dimension: "format",
+          question: "希望采用哪种篇幅与结构？",
+          options: [
+            {
+              id: "A",
+              label: "精炼分点（本周完成 / 风险与需协助 / 下周计划），300 字内一屏看完",
+              recommended: true,
+            },
+            {
+              id: "B",
+              label: "按项目分模块展开，每项补充背景、动作与产出结果",
+              recommended: false,
+            },
+          ],
+          defaultOption: "A",
+        },
+        {
+          id: "q3",
+          dimension: "tone",
+          question: "偏好的表达风格？",
+          options: [
+            {
+              id: "A",
+              label: "务实克制：结论先行、去流水账，不夸大不写空话",
+              recommended: true,
+            },
+            {
+              id: "B",
+              label: "偏正式汇报：书面严谨，适合邮件或文档归档",
+              recommended: false,
+            },
+          ],
+          defaultOption: "A",
+        },
+      ],
+    },
+    buildRefinedPrompt(answers) {
+      const q1 = stripOptionPrefix(
+        pickAnswer(
+          answers,
+          "q1",
+          "这份周报主要发给谁看？",
+          "A: 直属主管（突出关键进展、结果量化与需要协助的卡点）",
+        ),
+      );
+      const q2 = stripOptionPrefix(
+        pickAnswer(
+          answers,
+          "q2",
+          "希望采用哪种篇幅与结构？",
+          "A: 精炼分点（本周完成 / 风险与需协助 / 下周计划），300 字内一屏看完",
+        ),
+      );
+      const q3 = stripOptionPrefix(
+        pickAnswer(
+          answers,
+          "q3",
+          "偏好的表达风格？",
+          "A: 务实克制：结论先行、去流水账，不夸大不写空话",
+        ),
+      );
+
+      return `**目标**
+将我接下来提供的零散工作记录，整理成一份可直接发送的工作周报。
+
+**要求与边界**
+- 阅读对象：${q1}。
+- 表达风格：${q3}。
+- 严格基于我提供的原始记录归纳，不编造未发生的数据、指标或完成项；若某项缺少结果数据，直接保留事实状态即可。
+
+**输出格式**
+- ${q2}。
+- 先输出可直接复制发送的周报正文，最后如有明显遗漏信息，仅用 1–2 句简短提醒我补充。`;
+    },
+  },
+  {
+    id: "general-clear-copy",
+    mode: "general",
+    tag: "明确短指令",
+    title: "将产品更新说明改写成 120 字朋友圈文案",
+    rawPrompt:
+      "把下面这段产品更新说明改写成 120 字以内的朋友圈宣传文案，语气轻松自然，不要用感叹号",
+    analysis: {
+      needsClarification: false,
+      ambiguityScore: 0.14,
+      reasoning:
+        "目标（产品更新说明改写朋友圈文案）、平台场景、字数上限（120 字以内）、语气风格与禁用符号均已明确，无需反问。",
+      detectedIntent: "将产品更新说明改写为轻松自然的 120 字以内朋友圈文案",
+      suggestedTargetFiles: [],
+      questions: [],
+    },
+    buildRefinedPrompt() {
+      return `**目标**
+将我提供的产品更新说明改写为适合发朋友圈的宣传文案。
+
+**要求与边界**
+- 字数严格控制在 120 字以内。
+- 语气轻松自然、像真人分享日常，不写生硬广告腔和夸大词。
+- 全文禁止使用感叹号（！ / !），不虚构原文未提及的新功能。
+
+**输出格式**
+- 直接给出 1 版可直接复制发布的最终文案，无需额外解释。`;
+    },
+  },
+];
+
+export function getDemoScenariosForMode(mode: PromptMode): DemoScenario[] {
+  return mode === "general" ? GENERAL_DEMO_SCENARIOS : DEMO_SCENARIOS;
+}
+
+export function findMatchingDemoScenario(
+  rawInput: string,
+  mode?: PromptMode,
+): DemoScenario | undefined {
   const normalized = rawInput.trim();
-  return DEMO_SCENARIOS.find((s) => s.rawPrompt === normalized);
+  const pool = mode
+    ? getDemoScenariosForMode(mode)
+    : [...DEMO_SCENARIOS, ...GENERAL_DEMO_SCENARIOS];
+  return pool.find((s) => s.rawPrompt === normalized);
 }
 
 export function buildDemoRefineResult(
   scenario: DemoScenario,
-  projectContext: ProjectContext,
+  projectContext: ProjectContext | null,
   answers?: ClarificationAnswers,
 ): RefineResult {
   const refinedPrompt = scenario.buildRefinedPrompt(answers);
-  const validation = validateRefinedPrompt(refinedPrompt);
-  const sections = extractXmlSections(refinedPrompt);
-  const contextSummary = buildContextSummary(projectContext);
+  const validation = validateRefinedPrompt(refinedPrompt, scenario.mode);
+  const sections =
+    scenario.mode === "general"
+      ? { task: "", targetFiles: [], constraints: [], acceptanceCriteria: [] }
+      : extractXmlSections(refinedPrompt);
+  const contextSummary =
+    scenario.mode === "general"
+      ? GENERAL_MODE_CONTEXT_SUMMARY
+      : projectContext
+        ? buildContextSummary(projectContext)
+        : "No workspace attached";
 
   return {
+    mode: scenario.mode,
     refinedPrompt,
     sections,
     contextSummary,
     estimatedTokens: {
       rawInput: estimateTokens(scenario.rawPrompt),
-      projectContext: projectContext.estimatedTokens,
+      projectContext:
+        scenario.mode === "general" ? 0 : projectContext?.estimatedTokens ?? 0,
       refinedPrompt: estimateTokens(refinedPrompt),
     },
     validation,

@@ -27,19 +27,19 @@ describe("apps/web platform adapter & desktop bridge helpers", () => {
   });
 
   it("deduplicates case-insensitively and caps recent workspaces to 5 entries", () => {
-    let list = upsertRecentWorkspaceList([], "D:\\TersePrompt", "TersePrompt", "2026-11-26T01:00:00Z");
-    list = upsertRecentWorkspaceList(list, "D:\\Repo2", "Repo2", "2026-11-26T02:00:00Z");
-    list = upsertRecentWorkspaceList(list, "D:\\Repo3", "Repo3", "2026-11-26T03:00:00Z");
-    list = upsertRecentWorkspaceList(list, "D:\\Repo4", "Repo4", "2026-11-26T04:00:00Z");
-    list = upsertRecentWorkspaceList(list, "D:\\Repo5", "Repo5", "2026-11-26T05:00:00Z");
-    list = upsertRecentWorkspaceList(list, "D:\\Repo6", "Repo6", "2026-11-26T06:00:00Z");
+    let list = upsertRecentWorkspaceList([], "C:\\Workspace\\DemoApp", "DemoApp", "2026-11-26T01:00:00Z");
+    list = upsertRecentWorkspaceList(list, "C:\\Workspace\\Repo2", "Repo2", "2026-11-26T02:00:00Z");
+    list = upsertRecentWorkspaceList(list, "C:\\Workspace\\Repo3", "Repo3", "2026-11-26T03:00:00Z");
+    list = upsertRecentWorkspaceList(list, "C:\\Workspace\\Repo4", "Repo4", "2026-11-26T04:00:00Z");
+    list = upsertRecentWorkspaceList(list, "C:\\Workspace\\Repo5", "Repo5", "2026-11-26T05:00:00Z");
+    list = upsertRecentWorkspaceList(list, "C:\\Workspace\\Repo6", "Repo6", "2026-11-26T06:00:00Z");
 
     expect(list).toHaveLength(5);
     expect(list[0]?.name).toBe("Repo6");
-    expect(list.some((item) => item.name === "TersePrompt")).toBe(false);
+    expect(list.some((item) => item.name === "DemoApp")).toBe(false);
 
     // Re-selecting an existing path with different trailing slash/case moves it to front
-    list = upsertRecentWorkspaceList(list, "d:\\repo3\\", "Repo3", "2026-11-26T07:00:00Z");
+    list = upsertRecentWorkspaceList(list, "c:\\workspace\\repo3\\", "Repo3", "2026-11-26T07:00:00Z");
     expect(list).toHaveLength(5);
     expect(list[0]?.name).toBe("Repo3");
   });

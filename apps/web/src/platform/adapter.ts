@@ -1,4 +1,8 @@
-import { isLocalBaseUrl, type ProjectContext } from "@terseprompt/core/browser";
+import {
+  isLocalBaseUrl,
+  type ProjectContext,
+  type PromptMode,
+} from "@terseprompt/core/browser";
 import { getPresetById, type ProviderPresetId } from "../presets";
 
 export type ThemeMode = "dark" | "light";
@@ -59,6 +63,8 @@ export interface PlatformAdapter {
   clearSettings(): void;
   loadTheme(): ThemeMode;
   saveTheme(theme: ThemeMode): void;
+  loadPromptMode(): PromptMode;
+  savePromptMode(mode: PromptMode): void;
   loadDesktopPrefs(): DesktopPreferences;
   saveDesktopPrefs(prefs: DesktopPreferences): void;
   loadRecentWorkspaces(): RecentWorkspace[];
@@ -107,6 +113,7 @@ interface TauriWindowLike {
 
 const SETTINGS_STORAGE_KEY = "terseprompt.provider.settings.v1";
 const THEME_STORAGE_KEY = "terseprompt.theme";
+const PROMPT_MODE_STORAGE_KEY = "terseprompt.promptMode.v1";
 const DESKTOP_PREFS_KEY = "terseprompt.desktop.prefs.v1";
 const RECENT_WORKSPACES_KEY = "terseprompt.desktop.recentWorkspaces.v1";
 const MAX_RECENT_WORKSPACES = 5;
@@ -270,6 +277,23 @@ function createSharedStorageBase() {
       applyThemeToDocument(theme);
       try {
         localStorage.setItem(THEME_STORAGE_KEY, theme);
+      } catch {
+        // Ignore storage errors.
+      }
+    },
+
+    loadPromptMode(): PromptMode {
+      try {
+        const stored = localStorage.getItem(PROMPT_MODE_STORAGE_KEY);
+        return stored === "general" ? "general" : "coding";
+      } catch {
+        return "coding";
+      }
+    },
+
+    savePromptMode(mode: PromptMode): void {
+      try {
+        localStorage.setItem(PROMPT_MODE_STORAGE_KEY, mode);
       } catch {
         // Ignore storage errors.
       }

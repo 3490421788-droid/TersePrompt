@@ -1,15 +1,16 @@
 import type { ReactNode } from "react";
-import type { RefineResult } from "@terseprompt/core/browser";
+import type { PromptMode, RefineResult } from "@terseprompt/core/browser";
 
 export type OutputViewMode = "structured" | "xml";
 
 interface OutputPanelProps {
   result: RefineResult;
   viewMode: OutputViewMode;
+  mode?: PromptMode;
 }
 
-function renderInlineCode(text: string): ReactNode {
-  const regex = /`([^`]+)`|<code>([\s\S]*?)<\/code>/gi;
+function renderInlineFormatting(text: string): ReactNode {
+  const regex = /\*\*([^*]+)\*\*|`([^`]+)`|<code>([\s\S]*?)<\/code>/gi;
   const parts: ReactNode[] = [];
   let lastIdx = 0;
   let key = 0;
@@ -19,19 +20,31 @@ function renderInlineCode(text: string): ReactNode {
     if (start > lastIdx) {
       parts.push(text.slice(lastIdx, start));
     }
-    const codeText = match[1] ?? match[2] ?? "";
-    parts.push(
-      <code
-        key={`ic-${key++}`}
-        className="rounded px-1 py-0.5 font-mono text-[12px]"
-        style={{
-          background: "var(--bg-subtle)",
-          color: "var(--text-primary)",
-        }}
-      >
-        {codeText}
-      </code>,
-    );
+    if (match[1] !== undefined) {
+      parts.push(
+        <strong
+          key={`b-${key++}`}
+          className="font-semibold"
+          style={{ color: "var(--text-primary)" }}
+        >
+          {match[1]}
+        </strong>,
+      );
+    } else {
+      const codeText = match[2] ?? match[3] ?? "";
+      parts.push(
+        <code
+          key={`ic-${key++}`}
+          className="rounded px-1 py-0.5 font-mono text-[12px]"
+          style={{
+            background: "var(--bg-subtle)",
+            color: "var(--text-primary)",
+          }}
+        >
+          {codeText}
+        </code>,
+      );
+    }
     lastIdx = start + match[0].length;
   }
 
@@ -85,7 +98,103 @@ function splitFileAndNote(entry: string): { path: string; note?: string } {
   };
 }
 
-export function OutputPanel({ result, viewMode }: OutputPanelProps) {
+/**
+ * Clean human-friendly Markdown reader for `general` (日常) mode refined prompts.
+ */
+function renderGeneralMarkdown(markdown: string) {
+  const blocks = markdown.trim().split(/\r?\n\s*\r?\n/);
+  return (
+    <div className="space-y-4">
+      {blocks.map((block, bIdx) => {
+        const lines = block
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.length > 0);
+        if (lines.length === 0) return null;
+
+        let heading: string | null = null;
+        let bodyLines = lines;
+
+        const first = lines[0]!;
+        const hashHeading = /^#{1,4}\s+(.+)$/.exec(first);
+        const boldHeading = /^\*\*([^*]+)\*\*[:：]?$/.exec(first);
+        if (hashHeading?.[1]) {
+          heading = hashHeading[1].trim();
+          bodyLines = lines.slice(1);
+        } else if (boldHeading?.[1]) {
+          heading = boldHeading[1].trim();
+          bodyLines = lines.slice(1);
+        }
+
+        const isList =
+          bodyLines.length > 0 &&
+          bodyLines.every((l) => /^(?:[-*•]|\d+[.)])\s+/.test(l));
+
+        return (
+          <section
+            key={`gb-${bIdx}`}
+            className={heading ? "border-l pl-3.5" : undefined}
+            style={heading ? { borderColor: "var(--border-hover)" } : undefined}
+          >
+            {heading && (
+              <div
+                className="mb-1.5 text-[12px] font-semibold tracking-[-0.01em]"
+                style={{ color: "var(--text-primary)" }}
+              >
+                {heading}
+              </div>
+            )}
+
+            {isList ? (
+              <ul className="m-0 list-none space-y-1.5 p-0">
+                {bodyLines.map((line, lIdx) => {
+                  const content = line.replace(/^(?:[-*•]|\d+[.)])\s+/, "");
+                  return (
+                    <li
+                      key={`gl-${lIdx}`}
+                      className="flex items-start gap-2 text-[13.5px] leading-[1.7]"
+                      style={{ color: "var(--xml-body)" }}
+                    >
+                      <span
+                        className="mt-2.5 h-1 w-1 shrink-0 rounded-full"
+                        style={{ background: "var(--text-muted)" }}
+                      />
+                      <span>{renderInlineFormatting(content)}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className="space-y-1.5">
+                {bodyLines.map((line, lIdx) => (
+                  <p
+                    key={`gp-${lIdx}`}
+                    className="m-0 text-[13.5px] leading-[1.75]"
+                    style={{ color: "var(--xml-body)" }}
+                  >
+                    {renderInlineFormatting(line)}
+                  </p>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+export function OutputPanel({
+  result,
+  viewMode,
+  mode = "coding",
+}: OutputPanelProps) {
+  const effectiveMode: PromptMode = mode ?? result.mode ?? "coding";
+
+  if (effectiveMode === "general") {
+    return renderGeneralMarkdown(result.refinedPrompt);
+  }
+
   const hasParsedSections =
     result.sections.task.length > 0 &&
     result.sections.acceptanceCriteria.length > 0;
@@ -122,7 +231,7 @@ export function OutputPanel({ result, viewMode }: OutputPanelProps) {
           className="m-0 text-[13.5px] leading-[1.7]"
           style={{ color: "var(--text-primary)" }}
         >
-          {renderInlineCode(result.sections.task)}
+          {renderInlineFormatting(result.sections.task)}
         </p>
       </section>
 
@@ -187,7 +296,7 @@ export function OutputPanel({ result, viewMode }: OutputPanelProps) {
                 className="mt-2 h-1 w-1 shrink-0 rounded-full"
                 style={{ background: "var(--text-muted)" }}
               />
-              <span>{renderInlineCode(line)}</span>
+              <span>{renderInlineFormatting(line)}</span>
             </li>
           ))}
         </ul>
@@ -215,7 +324,7 @@ export function OutputPanel({ result, viewMode }: OutputPanelProps) {
                 className="mt-2 h-1 w-1 shrink-0 rounded-full"
                 style={{ background: "var(--dot-ok)" }}
               />
-              <span>{renderInlineCode(line)}</span>
+              <span>{renderInlineFormatting(line)}</span>
             </li>
           ))}
         </ul>

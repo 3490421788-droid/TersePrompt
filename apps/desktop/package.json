@@ -2,7 +2,21 @@
   "name": "@terseprompt/desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Tauri v2 floating desktop quick-pane shell for TersePrompt, reusing apps/web with zero frontend duplication.",
+  "description": "Tauri v2 floating orb and frameless Spotlight desktop shell for TersePrompt, reusing apps/web with zero frontend duplication.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/3490421788-droid/TersePrompt.git",
+    "directory": "apps/desktop"
+  },
+  "keywords": [
+    "tauri",
+    "desktop",
+    "spotlight",
+    "floating-orb",
+    "rust",
+    "terseprompt"
+  ],
   "type": "module",
   "scripts": {
     "dev": "tauri dev",

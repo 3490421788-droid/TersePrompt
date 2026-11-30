@@ -1,6 +1,7 @@
 import type {
   AntiFluffValidationResult,
   AntiFluffViolation,
+  PromptMode,
   RefinedPromptSections,
 } from "../types.js";
 import { stripReasoningBlocks } from "../llm/provider.js";
@@ -12,18 +13,21 @@ export const REQUIRED_XML_TAGS = [
   "acceptance_criteria",
 ] as const;
 
+const FORBIDDEN_GENERAL_XML_TAG_PATTERN =
+  /<\/?(?:task|target_files|constraints|acceptance_criteria|project_context|directory_tree|tech_stack|raw_request|clarifications)\b[^>]*>/i;
+
 const PERSONA_FLUFF_PATTERNS: RegExp[] = [
-  /你是一位.{0,20}(专家|架构师|工程师|开发者|大师)/i,
-  /你是一个.{0,20}(专家|架构师|工程师|开发者|大师)/i,
+  /你是一位.{0,20}(专家|架构师|工程师|开发者|大师|顾问|导师|作家|编辑|规划师|老师)/i,
+  /你是一个.{0,20}(专家|架构师|工程师|开发者|大师|顾问|导师|作家|编辑|规划师|老师)/i,
   /请你?扮演.{0,24}/i,
-  /作为一名?.{0,16}(资深|顶级|世界级|高级|专业).{0,12}(专家|架构师|工程师|开发者)/i,
-  /拥有\s*\d+\s*\+?\s*年.{0,12}(经验|开发|实战|架构)/i,
+  /作为一名?.{0,16}(资深|顶级|世界级|高级|专业).{0,12}(专家|架构师|工程师|开发者|顾问|作家|编辑)/i,
+  /拥有\s*\d+\s*\+?\s*年.{0,12}(经验|开发|实战|架构|写作|咨询)/i,
   /资深架构师|世界级工程师|顶级架构师/i,
   /\byou are an?\s+(senior|expert|experienced|world-class|veteran|seasoned|principal|master|elite)\b[^.\n]{0,60}/i,
   /\bact as an?\s+[^.\n]{0,50}/i,
   /\bpretend to be\s+[^.\n]{0,50}/i,
   /\bwith\s+\d+\+?\s+years?\s+of\s+(experience|expertise)\b/i,
-  /\bas a (senior|principal|staff|lead|expert)\s+(software\s+)?(engineer|architect|developer)\b/i,
+  /\bas a (senior|principal|staff|lead|expert)\s+(software\s+)?(engineer|architect|developer|writer|consultant|advisor)\b/i,
 ];
 
 const BRACKET_PLACEHOLDER_PATTERNS: RegExp[] = [
@@ -57,7 +61,7 @@ function splitListLines(sectionText: string): string[] {
 }
 
 /**
- * Strips `<think>` blocks and outer markdown fences around XML output.
+ * Strips `<think>` blocks and outer markdown fences around refined output.
  * Intentionally preserves actual text content so Anti-Fluff validation catches real violations.
  */
 export function sanitizeRefinedPrompt(raw: string): string {
@@ -72,7 +76,7 @@ export function sanitizeRefinedPrompt(raw: string): string {
 }
 
 /**
- * Parses the structured XML blocks from a refined prompt.
+ * Parses the structured XML blocks from a refined coding prompt.
  */
 export function extractXmlSections(prompt: string): RefinedPromptSections {
   const taskRaw = extractTagContent(prompt, "task") ?? "";
@@ -89,17 +93,18 @@ export function extractXmlSections(prompt: string): RefinedPromptSections {
 }
 
 /**
- * Validates a refined prompt against all TersePrompt Anti-Fluff rules:
- * 1. No roleplay/persona bloat
- * 2. No unfilled bracket placeholders (e.g. `[请在此填写...]`, `[TODO]`)
- * 3. Required structured XML tags present and non-empty
- * 4. No conversational preamble or sign-off prose
+ * Validates a refined prompt against TersePrompt Anti-Fluff rules for the given mode:
+ * - `coding` (default): no persona fluff, no bracket placeholders, required XML blocks non-empty, no preamble/sign-off outside XML.
+ * - `general`: no persona fluff, no bracket placeholders, no leaked code-style XML tags, no conversational preamble/sign-off.
  */
-export function validateRefinedPrompt(prompt: string): AntiFluffValidationResult {
+export function validateRefinedPrompt(
+  prompt: string,
+  mode: PromptMode = "coding",
+): AntiFluffValidationResult {
   const violations: AntiFluffViolation[] = [];
   const trimmed = prompt.trim();
 
-  // 1. Persona / roleplay fluff
+  // 1. Persona / roleplay fluff (shared across both modes)
   for (const pattern of PERSONA_FLUFF_PATTERNS) {
     const match = pattern.exec(trimmed);
     if (match) {
@@ -112,7 +117,7 @@ export function validateRefinedPrompt(prompt: string): AntiFluffValidationResult
     }
   }
 
-  // 2. Bracket placeholders
+  // 2. Bracket placeholders (shared across both modes)
   const seenPlaceholders = new Set<string>();
   for (const pattern of BRACKET_PLACEHOLDER_PATTERNS) {
     for (const match of trimmed.matchAll(pattern)) {
@@ -128,7 +133,48 @@ export function validateRefinedPrompt(prompt: string): AntiFluffValidationResult
     }
   }
 
-  // 3. Required XML tags and non-empty critical sections
+  if (mode === "general") {
+    // 3g. Forbid leaked code-style XML tags in general mode
+    const xmlMatch = FORBIDDEN_GENERAL_XML_TAG_PATTERN.exec(trimmed);
+    if (xmlMatch) {
+      violations.push({
+        code: "UNEXPECTED_XML_TAG",
+        message: `General mode must output natural Markdown without code XML tags: "${xmlMatch[0]}"`,
+        match: xmlMatch[0],
+      });
+    }
+
+    // 4g. Conversational preamble or sign-off on opening/closing lines
+    const lines = trimmed
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    const edgeText =
+      lines.length <= 2
+        ? lines.join("\n")
+        : [lines[0], lines[lines.length - 1]].join("\n");
+
+    if (edgeText) {
+      for (const pattern of PREAMBLE_OR_SIGNOFF_PATTERNS) {
+        const match = pattern.exec(edgeText);
+        if (match) {
+          violations.push({
+            code: "PREAMBLE_OR_SIGNOFF",
+            message: `Detected conversational filler: "${match[0]}"`,
+            match: match[0],
+          });
+          break;
+        }
+      }
+    }
+
+    return {
+      valid: violations.length === 0 && trimmed.length > 0,
+      violations,
+    };
+  }
+
+  // 3c. Required XML tags and non-empty critical sections (coding mode)
   for (const tag of REQUIRED_XML_TAGS) {
     const content = extractTagContent(trimmed, tag);
     if (content === null) {
@@ -146,7 +192,7 @@ export function validateRefinedPrompt(prompt: string): AntiFluffValidationResult
     }
   }
 
-  // 4. Conversational preamble or sign-off outside XML blocks
+  // 4c. Conversational preamble or sign-off outside XML blocks (coding mode)
   const firstTagIdx = trimmed.indexOf("<task");
   const lastCloseTagMatch = /<\/[a-z_]+>\s*$/i.exec(trimmed);
   const leadingProse = firstTagIdx > 0 ? trimmed.slice(0, firstTagIdx).trim() : "";

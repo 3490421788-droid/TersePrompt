@@ -318,7 +318,13 @@ fn key_input(vk: u16, flags: u32) -> INPUT {
 
 #[cfg(windows)]
 fn send_single_input(input: INPUT) -> Result<(), String> {
-    let sent = unsafe { SendInput(1, &input as *const INPUT, std::mem::size_of::<INPUT>() as i32) };
+    let sent = unsafe {
+        SendInput(
+            1,
+            &input as *const INPUT,
+            std::mem::size_of::<INPUT>() as i32,
+        )
+    };
     if sent != 1 {
         return Err("Windows SendInput failed to inject keyboard event.".to_string());
     }
@@ -446,10 +452,7 @@ mod tests {
             "Shell_TrayWnd"
         ));
         assert!(!is_external_window_allowed(
-            0x3002,
-            1000,
-            self_pid,
-            "Progman"
+            0x3002, 1000, self_pid, "Progman"
         ));
         // Accept external IDE / Antigravity / Notepad / Terminal windows
         assert!(is_external_window_allowed(
@@ -459,10 +462,7 @@ mod tests {
             "Chrome_WidgetWin_1"
         ));
         assert!(is_external_window_allowed(
-            0x4002,
-            7777,
-            self_pid,
-            "Notepad"
+            0x4002, 7777, self_pid, "Notepad"
         ));
     }
 }

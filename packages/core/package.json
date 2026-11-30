@@ -1,7 +1,21 @@
 {
   "name": "@terseprompt/core",
   "version": "0.1.0",
-  "description": "Core context-aware prompt refinement engine, local repository scanner, and OpenAI-compatible LLM adapter.",
+  "description": "Core dual-mode (General & Coding) prompt refinement engine, local repository scanner, Anti-Fluff validator, and OpenAI-compatible LLM adapter.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/3490421788-droid/TersePrompt.git",
+    "directory": "packages/core"
+  },
+  "keywords": [
+    "prompt-refinement",
+    "coding-agent",
+    "ai-prompt",
+    "anti-fluff",
+    "llm",
+    "typescript"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

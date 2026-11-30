@@ -22,7 +22,6 @@ import {
   RotateCcw,
   Settings2,
   SlidersHorizontal,
-  Terminal,
   X,
 } from "lucide-react";
 import {
@@ -33,11 +32,13 @@ import {
   refinePrompt,
   type AnalyzeResult,
   type ClarificationAnswers,
-  type ClarificationDimension,
   type ProjectContext,
+  type PromptMode,
   type RefineResult,
 } from "@terseprompt/core/browser";
+import { BrandMark } from "../components/BrandMark";
 import type { QuestionSelectionState } from "../components/ClarificationPanel";
+import { ModeSegmentedControl } from "../components/ModeSegmentedControl";
 import { OutputPanel, type OutputViewMode } from "../components/OutputPanel";
 import { SettingsDrawer } from "../components/SettingsDrawer";
 import { buildContextFromManualText } from "../context/browser-context";
@@ -53,10 +54,16 @@ import {
 import {
   buildDemoRefineResult,
   DEMO_PROJECT_CONTEXT,
-  DEMO_SCENARIOS,
   findMatchingDemoScenario,
+  getDemoScenariosForMode,
   type DemoScenario,
 } from "../demo/scenarios";
+import {
+  isContextVisibleForMode,
+  MODE_DIMENSION_LABELS,
+  reconcileStateOnModeSwitch,
+  shouldShowXmlToggleForMode,
+} from "../mode/mode-state";
 import {
   createDefaultSettings,
   defaultPlatformAdapter,
@@ -77,17 +84,12 @@ const DEMO_SHORT_LABELS: Record<string, string> = {
   "vague-scanner": "模糊优化",
   "explicit-test": "明确指令",
   "implicit-cli-copy": "隐含路径",
+  "general-clean-cdrive": "安全清理电脑",
+  "general-weekly-report": "整理工作周报",
+  "general-clear-copy": "明确短指令",
 };
 
-const DIMENSION_LABELS: Record<ClarificationDimension, string> = {
-  scope: "scope",
-  compatibility: "compatibility",
-  error_handling: "error_handling",
-  tech_choice: "tech_choice",
-  acceptance: "acceptance",
-  security: "security",
-  other: "other",
-};
+const DIMENSION_LABELS = MODE_DIMENSION_LABELS;
 
 const SHADOW_GUTTER_TOTAL = 38; // 14px top + 24px bottom (full shadow decay without clipping)
 const MIN_CARD_HEIGHT = 196;
@@ -147,6 +149,7 @@ export default function DesktopSpotlightApp({
   );
   const [boundWorkspacePath, setBoundWorkspacePath] = useState<string | null>(null);
   const [alwaysOnTop, setAlwaysOnTop] = useState<boolean>(true);
+  const [promptMode, setPromptMode] = useState<PromptMode>(() => platform.loadPromptMode());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [appliedCardMaxHeight, setAppliedCardMaxHeight] = useState<number>(MAX_CARD_HEIGHT);
 
@@ -192,10 +195,18 @@ export default function DesktopSpotlightApp({
   refineResultRef.current = refineResult;
   const desktopPrefsRef = useRef(desktopPrefs);
   desktopPrefsRef.current = desktopPrefs;
+  const promptModeRef = useRef(promptMode);
+  promptModeRef.current = promptMode;
 
   const liveReady = useMemo(() => isProviderReady(settings), [settings]);
   const rawTokenEst = useMemo(() => estimateTokens(rawPrompt), [rawPrompt]);
   const isBusy = phase === "analyzing" || phase === "refining";
+  const activeModeScenarios = useMemo(
+    () => getDemoScenariosForMode(promptMode),
+    [promptMode],
+  );
+  const showContextSection = isContextVisibleForMode(promptMode);
+  const showXmlToggle = shouldShowXmlToggleForMode(promptMode);
 
   const focusComposer = useCallback((moveCaretToEnd = false) => {
     window.requestAnimationFrame(() => {
@@ -412,7 +423,43 @@ export default function DesktopSpotlightApp({
     outputView,
     analysis,
     refineResult,
+    promptMode,
   ]);
+
+  function handleChangePromptMode(nextMode: PromptMode) {
+    if (nextMode === promptMode || isBusy) return;
+    const isOtherModeDemo = getDemoScenariosForMode(promptMode).some(
+      (s) => s.rawPrompt === rawPrompt.trim(),
+    );
+    const plan = reconcileStateOnModeSwitch({
+      rawPrompt,
+      phase,
+      isOtherModeDemo,
+    });
+
+    setPromptMode(nextMode);
+    platform.savePromptMode(nextMode);
+
+    if (plan.closeContext) {
+      setContextOpen(false);
+    }
+    if (plan.clearPrompt) {
+      setRawPrompt("");
+      setContextState((prev) => reconcileContextOnPromptEdit(prev, "", null));
+    }
+    if (plan.resetFlow) {
+      setActiveDemo(null);
+      setAnalysis(null);
+      setSelections({});
+      setActiveQuestionIdx(0);
+      setRefineResult(null);
+      setErrorMessage(null);
+      setCopied(false);
+      setWriteBackFeedback(null);
+      setPhase("idle");
+      focusComposer(!plan.clearPrompt);
+    }
+  }
 
   function createLiveProvider(): OpenAICompatibleProvider {
     return new OpenAICompatibleProvider({
@@ -513,14 +560,23 @@ export default function DesktopSpotlightApp({
 
   async function runStage2Live(
     input: string,
-    ctx: ProjectContext,
+    ctx: ProjectContext | null,
     answers?: ClarificationAnswers,
+    modeOverride?: PromptMode,
   ) {
+    const effectiveMode = modeOverride ?? promptModeRef.current;
+    const effectiveCtx = effectiveMode === "general" ? null : ctx;
     setPhase("refining");
     setErrorMessage(null);
     setContextOpen(false);
     try {
-      const result = await refinePrompt(input, ctx, answers, createLiveProvider());
+      const result = await refinePrompt(
+        input,
+        effectiveCtx,
+        answers,
+        createLiveProvider(),
+        effectiveMode,
+      );
       setRefineResult(result);
       setPhase("done");
     } catch (err) {
@@ -535,9 +591,10 @@ export default function DesktopSpotlightApp({
   ) {
     const input = (overridePrompt ?? rawPrompt).trim();
     const effectiveState = overrideContextState ?? contextState;
+    const effectiveMode = promptModeRef.current;
 
     if (!input) {
-      setErrorMessage("请先输入开发需求。");
+      setErrorMessage("请先输入需求内容。");
       return;
     }
 
@@ -548,13 +605,13 @@ export default function DesktopSpotlightApp({
     setContextOpen(false);
 
     if (!liveReady) {
-      const matchedDemo = findMatchingDemoScenario(input);
+      const matchedDemo = findMatchingDemoScenario(input, effectiveMode);
       if (!matchedDemo) {
         setActiveDemo(null);
         setAnalysis(null);
         setPhase("idle");
         setErrorMessage(
-          "当前处于免 Key Demo 模式，仅支持内置 3 个样例。点击右上角「设置」填写 API Key 或本地 Ollama 端点即可提纯任意需求。",
+          "当前处于免 Key Demo 模式，仅支持当前模式内置的 3 个样例。点击右上角「设置」填写 API Key 或本地 Ollama 端点即可提纯任意需求。",
         );
         return;
       }
@@ -573,7 +630,7 @@ export default function DesktopSpotlightApp({
         await new Promise((r) => window.setTimeout(r, 150));
         const demoRefined = buildDemoRefineResult(
           matchedDemo,
-          resolveContextForEngine(effectiveState),
+          effectiveMode === "general" ? null : resolveContextForEngine(effectiveState),
         );
         setRefineResult(demoRefined);
         setPhase("done");
@@ -585,16 +642,22 @@ export default function DesktopSpotlightApp({
 
     setActiveDemo(null);
     setPhase("analyzing");
-    const ctx = resolveContextForEngine(effectiveState);
+    const ctx =
+      effectiveMode === "general" ? null : resolveContextForEngine(effectiveState);
 
     try {
-      const stage1 = await analyzePrompt(input, ctx, createLiveProvider());
+      const stage1 = await analyzePrompt(
+        input,
+        ctx,
+        createLiveProvider(),
+        effectiveMode,
+      );
       setAnalysis(stage1);
       setSelections(initQuestionSelections(stage1));
       setActiveQuestionIdx(0);
 
       if (!stage1.needsClarification) {
-        await runStage2Live(input, ctx);
+        await runStage2Live(input, ctx, undefined, effectiveMode);
       } else {
         setPhase("clarifying");
       }
@@ -614,10 +677,13 @@ export default function DesktopSpotlightApp({
       await handleAnalyze(input);
       return;
     }
+    const effectiveMode = promptModeRef.current;
     setActiveDemo(null);
     setAnalysis(null);
     setRefineResult(null);
-    await runStage2Live(input, resolveContextForEngine(contextState));
+    const ctx =
+      effectiveMode === "general" ? null : resolveContextForEngine(contextState);
+    await runStage2Live(input, ctx, undefined, effectiveMode);
   }
 
   async function handleGenerateFromClarifications(useDefaultsOnly: boolean) {
@@ -628,7 +694,9 @@ export default function DesktopSpotlightApp({
       selectionsRef.current,
       useDefaultsOnly,
     );
-    const ctx = resolveContextForEngine(contextState);
+    const effectiveMode = promptModeRef.current;
+    const ctx =
+      effectiveMode === "general" ? null : resolveContextForEngine(contextState);
 
     if (activeDemoRef.current && !liveReady) {
       setPhase("refining");
@@ -639,18 +707,19 @@ export default function DesktopSpotlightApp({
       return;
     }
 
-    await runStage2Live(rawPrompt.trim(), ctx, answers);
+    await runStage2Live(rawPrompt.trim(), ctx, answers, effectiveMode);
   }
 
   function handleSelectDemo(scenario: DemoScenario) {
     setRawPrompt(scenario.rawPrompt);
     setActiveDemo(scenario);
-    const nextCtxState = attachDemoContextIfEmpty(
-      contextState,
-      DEMO_PROJECT_CONTEXT,
-      "TersePrompt",
-    );
-    setContextState(nextCtxState);
+    const nextCtxState =
+      scenario.mode === "coding"
+        ? attachDemoContextIfEmpty(contextState, DEMO_PROJECT_CONTEXT, "TersePrompt")
+        : contextState;
+    if (scenario.mode === "coding") {
+      setContextState(nextCtxState);
+    }
     void handleAnalyze(scenario.rawPrompt, nextCtxState);
   }
 
@@ -808,17 +877,13 @@ export default function DesktopSpotlightApp({
           className="tp-drag-handle flex h-[38px] shrink-0 items-center justify-between gap-2 border-b px-3"
           style={{ borderColor: "var(--border)" }}
         >
-          {/* Left: Brand mark + inline compact Project Context pill */}
+          {/* Left: Brand mark + Mode slider + inline compact Project Context pill (coding mode only) */}
           <div className="flex min-w-0 items-center gap-2">
             <div
               data-tauri-drag-region
               className="flex shrink-0 items-center gap-1.5"
             >
-              <Terminal
-                className="pointer-events-none h-3.5 w-3.5"
-                style={{ color: "var(--text-primary)" }}
-                strokeWidth={2}
-              />
+              <BrandMark className="pointer-events-none h-4 w-4 shrink-0" />
               <span
                 data-tauri-drag-region
                 className="text-[12px] font-semibold tracking-[-0.015em]"
@@ -828,55 +893,64 @@ export default function DesktopSpotlightApp({
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setContextOpen((prev) => !prev)}
-              className="inline-flex h-[24px] max-w-[230px] items-center gap-1.5 rounded-full border px-2 text-[11px] transition-colors cursor-pointer"
-              style={{
-                background: contextOpen
-                  ? "var(--bg-active)"
-                  : projectContext && ctxEnabled
-                    ? "var(--bg-subtle)"
-                    : "transparent",
-                borderColor: contextOpen ? "var(--border-hover)" : "var(--border)",
-                color:
-                  projectContext && ctxEnabled
-                    ? "var(--text-primary)"
-                    : "var(--text-muted)",
-                opacity: ctxIsDisabled ? 0.6 : 1,
-              }}
-              title="点击展开项目上下文（绑定/切换本地工作区）"
-            >
-              {projectContext ? (
-                <>
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{
-                      background: ctxEnabled ? "var(--dot-ok)" : "var(--text-muted)",
-                    }}
-                  />
-                  <span
-                    className="truncate font-mono text-[10.5px] tabular-nums"
-                    style={{
-                      textDecoration: ctxIsDisabled ? "line-through" : undefined,
-                    }}
-                  >
-                    {ctxLabel ?? projectContext.rootName} · {projectContext.files.length}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <FolderOpen className="h-3 w-3 shrink-0" />
-                  <span className="truncate">上下文</span>
-                </>
-              )}
-              <ChevronDown
-                className={`h-3 w-3 shrink-0 transition-transform ${
-                  contextOpen ? "rotate-180" : ""
-                }`}
-                style={{ color: "var(--text-muted)" }}
-              />
-            </button>
+            <ModeSegmentedControl
+              compact
+              value={promptMode}
+              onChange={handleChangePromptMode}
+              disabled={isBusy}
+            />
+
+            {showContextSection && (
+              <button
+                type="button"
+                onClick={() => setContextOpen((prev) => !prev)}
+                className="inline-flex h-[24px] max-w-[168px] items-center gap-1.5 rounded-full border px-2 text-[11px] transition-colors cursor-pointer"
+                style={{
+                  background: contextOpen
+                    ? "var(--bg-active)"
+                    : projectContext && ctxEnabled
+                      ? "var(--bg-subtle)"
+                      : "transparent",
+                  borderColor: contextOpen ? "var(--border-hover)" : "var(--border)",
+                  color:
+                    projectContext && ctxEnabled
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                  opacity: ctxIsDisabled ? 0.6 : 1,
+                }}
+                title="点击展开项目上下文（绑定/切换本地工作区）"
+              >
+                {projectContext ? (
+                  <>
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{
+                        background: ctxEnabled ? "var(--dot-ok)" : "var(--text-muted)",
+                      }}
+                    />
+                    <span
+                      className="truncate font-mono text-[10.5px] tabular-nums"
+                      style={{
+                        textDecoration: ctxIsDisabled ? "line-through" : undefined,
+                      }}
+                    >
+                      {ctxLabel ?? projectContext.rootName} · {projectContext.files.length}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <FolderOpen className="h-3 w-3 shrink-0" />
+                    <span className="truncate">上下文</span>
+                  </>
+                )}
+                <ChevronDown
+                  className={`h-3 w-3 shrink-0 transition-transform ${
+                    contextOpen ? "rotate-180" : ""
+                  }`}
+                  style={{ color: "var(--text-muted)" }}
+                />
+              </button>
+            )}
           </div>
 
           {/* Center drag handle fill */}
@@ -945,8 +1019,8 @@ export default function DesktopSpotlightApp({
           </div>
         </header>
 
-        {/* Compact inline collapsible Project Context strip */}
-        {contextOpen && (
+        {/* Compact inline collapsible Project Context strip (coding mode only) */}
+        {showContextSection && contextOpen && (
           <div
             className="shrink-0 space-y-2.5 border-b px-3.5 py-2.5"
             style={{
@@ -1213,7 +1287,11 @@ export default function DesktopSpotlightApp({
                   }
                 }}
                 rows={4}
-                placeholder="输入原始编程需求，或从其他窗口选中按 Alt+Shift+O / 0 无痕抓词..."
+                placeholder={
+                  promptMode === "general"
+                    ? "描述你想让 AI 帮你做什么，如：安全清理 C 盘空间、整理工作周报、规划 3 天旅行行程..."
+                    : "输入原始编程需求，或从其他窗口选中按 Alt+Shift+O / 0 无痕抓词..."
+                }
                 className="tp-bare-input tp-scroll max-h-[180px] min-h-[104px] w-full resize-none border-0 bg-transparent text-[13.5px] leading-[1.65] disabled:opacity-65"
                 style={{ color: "var(--text-primary)" }}
               />
@@ -1227,7 +1305,7 @@ export default function DesktopSpotlightApp({
                   >
                     Demo 样例：
                   </span>
-                  {DEMO_SCENARIOS.map((scenario) => (
+                  {activeModeScenarios.map((scenario) => (
                     <button
                       key={scenario.id}
                       type="button"
@@ -1256,8 +1334,10 @@ export default function DesktopSpotlightApp({
                     >
                       <Loader2 className="h-3 w-3 animate-spin" />
                       {phase === "analyzing"
-                        ? "正在分析意图与工程边界..."
-                        : "正在编译极简 XML 工程指令..."}
+                        ? "正在分析意图与关键边界..."
+                        : promptMode === "general"
+                          ? "正在整理自然语言指令..."
+                          : "正在编译极简 XML 工程指令..."}
                     </span>
                     <span
                       className="font-mono text-[10.5px]"
@@ -1518,44 +1598,53 @@ export default function DesktopSpotlightApp({
                 borderColor: "var(--border)",
               }}
             >
-              <div
-                className="inline-flex rounded-md border p-0.5"
-                style={{
-                  background: "var(--bg-canvas)",
-                  borderColor: "var(--border)",
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setOutputView("structured")}
-                  className="rounded px-2 py-0.2 text-[10.5px] font-medium cursor-pointer"
+              {showXmlToggle ? (
+                <div
+                  className="inline-flex rounded-md border p-0.5"
                   style={{
-                    background:
-                      outputView === "structured" ? "var(--bg-active)" : "transparent",
-                    color:
-                      outputView === "structured"
-                        ? "var(--text-primary)"
-                        : "var(--text-muted)",
+                    background: "var(--bg-canvas)",
+                    borderColor: "var(--border)",
                   }}
                 >
-                  结构化
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOutputView("xml")}
-                  className="rounded px-2 py-0.2 font-mono text-[10.5px] font-medium cursor-pointer"
-                  style={{
-                    background:
-                      outputView === "xml" ? "var(--bg-active)" : "transparent",
-                    color:
-                      outputView === "xml"
-                        ? "var(--text-primary)"
-                        : "var(--text-muted)",
-                  }}
+                  <button
+                    type="button"
+                    onClick={() => setOutputView("structured")}
+                    className="rounded px-2 py-0.2 text-[10.5px] font-medium cursor-pointer"
+                    style={{
+                      background:
+                        outputView === "structured" ? "var(--bg-active)" : "transparent",
+                      color:
+                        outputView === "structured"
+                          ? "var(--text-primary)"
+                          : "var(--text-muted)",
+                    }}
+                  >
+                    结构化
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOutputView("xml")}
+                    className="rounded px-2 py-0.2 font-mono text-[10.5px] font-medium cursor-pointer"
+                    style={{
+                      background:
+                        outputView === "xml" ? "var(--bg-active)" : "transparent",
+                      color:
+                        outputView === "xml"
+                          ? "var(--text-primary)"
+                          : "var(--text-muted)",
+                    }}
+                  >
+                    XML
+                  </button>
+                </div>
+              ) : (
+                <span
+                  className="text-[11px] font-medium"
+                  style={{ color: "var(--text-secondary)" }}
                 >
-                  XML
-                </button>
-              </div>
+                  精炼指令
+                </span>
+              )}
 
               <div className="flex items-center gap-2">
                 <span
@@ -1603,7 +1692,11 @@ export default function DesktopSpotlightApp({
               data-spotlight-scroll="true"
               className="tp-scroll min-h-0 flex-1 overflow-y-auto px-4 py-3.5"
             >
-              <OutputPanel result={refineResult} viewMode={outputView} />
+              <OutputPanel
+                result={refineResult}
+                viewMode={outputView}
+                mode={promptMode}
+              />
             </div>
 
             <footer

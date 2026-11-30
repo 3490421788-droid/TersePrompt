@@ -1,8 +1,10 @@
 import { parseArgs } from "node:util";
+import type { PromptMode } from "@terseprompt/core";
 
 export interface CliOptions {
   rawPrompt: string;
   cwd: string;
+  mode: PromptMode;
   dryRun: boolean;
   skipClarify: boolean;
   yes: boolean;
@@ -26,6 +28,17 @@ function parseOptionalPositiveInt(
   return parsed;
 }
 
+function parsePromptMode(value: string | undefined): PromptMode {
+  if (value === undefined) return "coding";
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "coding" || normalized === "general") {
+    return normalized;
+  }
+  throw new Error(
+    `Invalid value for --mode: "${value}" (expected "coding" or "general")`,
+  );
+}
+
 export function parseCliArgs(argv: string[]): CliOptions {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -33,6 +46,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
     strict: true,
     options: {
       cwd: { type: "string", short: "C" },
+      mode: { type: "string", short: "m" },
       "dry-run": { type: "boolean", default: false },
       "skip-clarify": { type: "boolean", default: false },
       yes: { type: "boolean", short: "y", default: false },
@@ -47,6 +61,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
   return {
     rawPrompt: positionals.join(" ").trim(),
     cwd: values.cwd?.trim() || process.cwd(),
+    mode: parsePromptMode(values.mode),
     dryRun: Boolean(values["dry-run"]),
     skipClarify: Boolean(values["skip-clarify"]),
     yes: Boolean(values.yes),
@@ -63,10 +78,12 @@ export const CLI_HELP_TEXT = `TersePrompt CLI (tprompt) - Context-aware prompt r
 Usage:
   tprompt "<raw prompt>" [options]
   pnpm cli "<raw prompt>" --cwd ./ [--dry-run]
+  pnpm cli "我想安全清理 C 盘空间" --mode general
 
 Options:
-  -C, --cwd <path>      Target workspace directory (default: current directory)
-      --dry-run         Scan workspace and print context snapshot & token estimate without calling LLM
+  -m, --mode <mode>     Prompt refinement mode: coding | general (default: coding)
+  -C, --cwd <path>      Target workspace directory (coding mode only, default: current directory)
+      --dry-run         Preview context snapshot & token estimate without calling LLM
       --skip-clarify    Skip Stage-1 ambiguity questions and go directly to refinement
   -y, --yes             Auto-accept recommended defaults for clarification questions
       --max-depth <n>   Maximum directory scan depth (default: 5)
